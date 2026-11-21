@@ -46,6 +46,10 @@ class TestMk4PersonalitySync(unittest.TestCase):
     self.assertEqual(self._run(0), 0)
     self.assertEqual(self.ci.current_personality, 2)
 
+  def test_no_pulses_before_the_personality_is_known(self):
+    self.ci.current_personality = 0  # apply() has not run yet
+    self.assertEqual(self._run(1, react=False), 0)
+
   def test_pulses_are_rate_limited(self):
     # openpilot not reacting yet: at most one press per GAC_SYNC_INTERVAL frames
     n = self._run(1, frames=100, react=False)

@@ -107,8 +107,9 @@ class CarController(CarControllerBase):
     self.exit_flag_seen = False
     self.acc_gas_override = False    # MK4: gas pressed while ACC was engaged (cluster keeps showing ICC on)
     self.speed_sync_wait = 0         # MK4: frames until the next set-speed UP click may be sent to the camera
-    self.speed_sync_clicks = 0       # MK4: UP clicks sent for speed_sync_target
-    self.speed_sync_target: int | None = None
+    self.speed_sync_clicks = 0       # MK4: UP clicks sent since openpilot's set speed last rose
+    self.speed_sync_armed = False    # MK4: openpilot's set speed rose and the camera has not caught up yet
+    self.speed_sync_last_op: int | None = None
 
   def update_quiet_cancel(self, CC, gas_pressed: bool, camera_deactivated: bool = False, camera_exit_flag: bool = False):
     # Quiet-cancel grace: on disengage, mask the camera's 0x1a->0x0a step on the 0x2AB re-TX (see
@@ -211,23 +212,26 @@ class CarController(CarControllerBase):
 
   def speed_sync_click(self, CC, acc_stock_raw: bytes, gas_pressed: bool) -> bool:
     """True when an UP click should be sent to the camera this frame, so its set speed (the one the cluster shows)
-    catches up with openpilot's after a gas-pedal raise. Only while ACC is engaged and the camera is activated."""
+    catches up with openpilot's after a gas-pedal raise. Armed only when openpilot's own set speed rises: a driver
+    scroll moves the camera ~0.5 s before openpilot (carstate long-press stretch), so a DOWN click must not be undone,
+    and a stale set speed on re-engage must not click. Clicks only while ACC is engaged and the camera is activated."""
+    hud = CC.hudControl
+    op_kph = int(round(float(hud.setSpeed) * CV.MS_TO_KPH)) if hud.speedVisible else 0
+    if 0 < op_kph < 200:
+      if self.speed_sync_last_op is not None and op_kph != self.speed_sync_last_op:
+        self.speed_sync_armed = op_kph > self.speed_sync_last_op
+        self.speed_sync_clicks = 0
+        self.speed_sync_wait = MK4_SPEED_SYNC_GAP_FRAMES  # let the camera settle first
+      self.speed_sync_last_op = op_kph
     if self.speed_sync_wait > 0:
       self.speed_sync_wait -= 1
       return False
-    hud = CC.hudControl
-    op_kph = int(round(float(hud.setSpeed) * CV.MS_TO_KPH)) if hud.speedVisible else 0
-    cam_kph = acc_stock_raw[22]
     cam_active = ((acc_stock_raw[18] >> 3) & 0x7) == 3
-    if not (CC.longActive and cam_active and not gas_pressed and 0 < op_kph < 200):
-      self.speed_sync_target = None
-      self.speed_sync_clicks = 0
+    if not (self.speed_sync_armed and CC.longActive and cam_active and not gas_pressed):
       return False
-    if op_kph != self.speed_sync_target:
-      self.speed_sync_target = op_kph
-      self.speed_sync_clicks = 0
-    cam_next = (cam_kph // MK4_SPEED_SYNC_STEP + 1) * MK4_SPEED_SYNC_STEP
+    cam_next = (acc_stock_raw[22] // MK4_SPEED_SYNC_STEP + 1) * MK4_SPEED_SYNC_STEP
     if cam_next > op_kph or self.speed_sync_clicks >= MK4_SPEED_SYNC_MAX_CLICKS:
+      self.speed_sync_armed = False
       return False
     self.speed_sync_clicks += 1
     self.speed_sync_wait = MK4_SPEED_SYNC_GAP_FRAMES

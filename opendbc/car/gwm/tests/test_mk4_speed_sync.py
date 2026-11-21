@@ -28,42 +28,76 @@ class TestMk4SpeedSync(unittest.TestCase):
     self.cc = CarController.__new__(CarController)
     self.cc.speed_sync_wait = 0
     self.cc.speed_sync_clicks = 0
-    self.cc.speed_sync_target = None
+    self.cc.speed_sync_armed = False
+    self.cc.speed_sync_last_op = None
+    self.cam = 0
+    self.clicks = 0
 
-  def _drive(self, op_kph, cam_kph, frames=2000, state=ACTIVE, gas=False, long_active=True, react=True):
-    """Camera steps to the next multiple of 5 one frame after each click. Returns (clicks, final camera speed)."""
-    clicks = 0
+  def _run(self, op_kph, frames, state=ACTIVE, gas=False, long_active=True, react=True):
+    """Camera steps to the next multiple of 5 one frame after each click."""
     for _ in range(frames):
-      if self.cc.speed_sync_click(_cc(op_kph, long_active), _raw(cam_kph, state), gas):
-        clicks += 1
+      if self.cc.speed_sync_click(_cc(op_kph, long_active), _raw(self.cam, state), gas):
+        self.clicks += 1
         if react:
-          cam_kph = (cam_kph // 5 + 1) * 5
-    return clicks, cam_kph
+          self.cam = (self.cam // 5 + 1) * 5
+
+  def _synced(self, kph):
+    self.cam = kph
+    self._run(kph, 100)
 
   def test_gas_raise_is_clicked_up(self):
-    self.assertEqual(self._drive(85, 60), (5, 85))
+    self._synced(60)
+    self._run(85, 2000)
+    self.assertEqual((self.clicks, self.cam), (5, 85))
 
   def test_off_grid_camera_lands_on_grid(self):
-    self.assertEqual(self._drive(45, 34), (3, 45))  # 34 -> 35 -> 40 -> 45 (1e8 28:30: two clicks took 34 to 40)
+    self._synced(34)
+    self._run(45, 2000)
+    self.assertEqual((self.clicks, self.cam), (3, 45))  # 34 -> 35 -> 40 -> 45 (1e8 28:30: two clicks took 34 to 40)
 
-  def test_in_sync_or_camera_ahead_sends_nothing(self):
-    self.assertEqual(self._drive(80, 80)[0], 0)
-    self.assertEqual(self._drive(25, 30)[0], 0)  # low-speed engage: openpilot 25, camera floor 30
-    self.assertEqual(self._drive(82, 80)[0], 0)  # never overshoot past openpilot
+  def test_driver_down_click_is_not_undone(self):
+    # the camera drops 5 within ~0.1 s, openpilot ~0.5 s later (carstate stretches the click into a long press)
+    self._synced(60)
+    self.cam = 55
+    self._run(60, 50)
+    self._run(55, 500)
+    self.assertEqual((self.clicks, self.cam), (0, 55))
+
+  def test_driver_up_click_sends_nothing(self):
+    self._synced(60)
+    self.cam = 65
+    self._run(60, 50)
+    self._run(65, 500)
+    self.assertEqual(self.clicks, 0)
+
+  def test_stale_set_speed_on_reengage_sends_nothing(self):
+    self._run(100, 100, long_active=False)  # previous session's set speed while off
+    self.cam = 60
+    self._run(100, 2, state=ACTIVE)         # first engaged frames still carry it
+    self._run(60, 500)
+    self.assertEqual(self.clicks, 0)
+
+  def test_low_speed_engage_sends_nothing(self):
+    self.cam = 30
+    self._run(25, 500)  # openpilot 25, camera floor 30
+    self.assertEqual(self.clicks, 0)
 
   def test_only_while_engaged_and_camera_active(self):
-    self.assertEqual(self._drive(85, 60, gas=True)[0], 0)
-    self.assertEqual(self._drive(85, 60, long_active=False)[0], 0)
-    self.assertEqual(self._drive(85, 60, state=AVAILABLE)[0], 0)
-    self.assertEqual(self._drive(85, 60, state=GAS_OVERRIDE)[0], 0)
+    for kw in ({"gas": True}, {"long_active": False}, {"state": AVAILABLE}, {"state": GAS_OVERRIDE}):
+      self.setUp()
+      self._synced(60)
+      self._run(85, 500, **kw)
+      self.assertEqual(self.clicks, 0, kw)
 
   def test_clicks_are_spaced(self):
-    n, _ = self._drive(145, 30, frames=MK4_SPEED_SYNC_GAP_FRAMES * 3, react=True)
-    self.assertLessEqual(n, 3)
+    self._synced(30)
+    self._run(145, MK4_SPEED_SYNC_GAP_FRAMES * 4)
+    self.assertLessEqual(self.clicks, 3)
 
   def test_gives_up_if_the_camera_ignores_clicks(self):
-    n, _ = self._drive(100, 60, frames=MK4_SPEED_SYNC_GAP_FRAMES * (MK4_SPEED_SYNC_MAX_CLICKS + 10), react=False)
-    self.assertEqual(n, MK4_SPEED_SYNC_MAX_CLICKS)
+    self._synced(60)
+    self._run(100, MK4_SPEED_SYNC_GAP_FRAMES * (MK4_SPEED_SYNC_MAX_CLICKS + 10), react=False)
+    self.assertEqual(self.clicks, MK4_SPEED_SYNC_MAX_CLICKS)
 
   def test_click_frame(self):
     addr, dat, bus = gwmcan.create_speed_up_click_mk4(CanBus(None, fingerprint={0: {}, 1: {}, 2: {}}))

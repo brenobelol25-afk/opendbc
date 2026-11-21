@@ -108,11 +108,7 @@ class CarInterface(CarInterfaceBase):
     # MK4: the wheel distance buttons move the camera's dash up/down (routes 1d4/1e6, also while engaged), but
     # openpilot only cycles one way on any press, so the cluster dashes and the personality drifted apart (1e8).
     # The camera's own 0x2AB reaches the cluster untouched (MAC), so the dash is the source of truth.
-    gac_events = self.personality_sync_events()
-    if self.CP.carFingerprint == CAR.GWM_HAVAL_H6_MK4:
-      ret.buttonEvents = [*ret.buttonEvents, *gac_events]
-    else:
-      ret.buttonEvents = gac_events
+    ret.buttonEvents = [*ret.buttonEvents, *self.personality_sync_events()]
     return ret
 
   def personality_sync_events(self) -> list:
@@ -123,7 +119,8 @@ class CarInterface(CarInterfaceBase):
       self.press_gac_button = False    # always complete the press with a release
     else:
       target_personality = min(int(self.pcm_follow_distance), 3)
-      out_of_sync = self.pcm_follow_distance > 0 and target_personality != self.current_personality
+      # current_personality is 0 until apply() has seen leadDistanceBars: no blind pulses at startup
+      out_of_sync = self.pcm_follow_distance > 0 and self.current_personality > 0 and target_personality != self.current_personality
       if out_of_sync and (self.frame - self.last_gac_press_frame) >= self.GAC_SYNC_INTERVAL:
         self.press_gac_button = True
         self.last_gac_press_frame = self.frame
