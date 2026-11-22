@@ -7,10 +7,30 @@ pulse, personality - 1 mod 3) until leadDistanceBars matches the dash (4 folded 
 """
 import unittest
 
-from opendbc.car.gwm.interface import CarInterface
+from opendbc.car import create_button_events
+from opendbc.car.gwm.interface import CarInterface, append_button_events
 from opendbc.car.structs import CarState
 
 GAP = CarState.ButtonEvent.Type.gapAdjustCruise
+CANCEL = CarState.ButtonEvent.Type.cancel
+
+
+class TestAppendButtonEvents(unittest.TestCase):
+  # route 1ec 74:25: the stalk-UP cancel reached openpilot as unknown/released -> controlsMismatch alarm
+  def _ret(self):
+    ret = CarState.new_message()
+    ret.buttonEvents = create_button_events(1, 0, {1: CANCEL})
+    return ret
+
+  def test_carstate_buttons_survive_without_sync_pulse(self):
+    ret = self._ret()
+    append_button_events(ret, [])
+    self.assertEqual([(b.type, b.pressed) for b in ret.buttonEvents], [(CANCEL, True)])
+
+  def test_carstate_buttons_survive_with_sync_pulse(self):
+    ret = self._ret()
+    append_button_events(ret, create_button_events(1, 0, {1: GAP}))
+    self.assertEqual([(b.type, b.pressed) for b in ret.buttonEvents], [(CANCEL, True), (GAP, True)])
 
 
 class TestMk4PersonalitySync(unittest.TestCase):

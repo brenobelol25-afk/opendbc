@@ -25,6 +25,15 @@ MK4_GRAB_HOLD_FRAMES = 150    # ~1.5 s: keep treating the wheel as hands-on afte
 MK4_ANGLE_TRACK_ERR = 3.0     # deg; |steeringAngleDeg - applied apply_angle| above this = wheel off command
 
 
+def append_button_events(ret: structs.CarState, extra: list) -> None:
+  """Append to ret.buttonEvents. capnp: assigning a list built from ret.buttonEvents' own elements zeroes them
+  (every carstate button became unknown/released, so stalk-UP cancel never reached openpilot: route 1ec 74:25
+  controlsMismatch). Copy them out first, and only touch the list when there is something to add."""
+  if extra:
+    old = [structs.CarState.ButtonEvent(pressed=b.pressed, type=b.type) for b in ret.buttonEvents]
+    ret.buttonEvents = [*old, *extra]
+
+
 class CarInterface(CarInterfaceBase):
   CarState = CarState
   CarController = CarController
@@ -108,7 +117,7 @@ class CarInterface(CarInterfaceBase):
     # MK4: the wheel distance buttons move the camera's dash up/down (routes 1d4/1e6, also while engaged), but
     # openpilot only cycles one way on any press, so the cluster dashes and the personality drifted apart (1e8).
     # The camera's own 0x2AB reaches the cluster untouched (MAC), so the dash is the source of truth.
-    ret.buttonEvents = [*ret.buttonEvents, *self.personality_sync_events()]
+    append_button_events(ret, self.personality_sync_events())
     return ret
 
   def personality_sync_events(self) -> list:
