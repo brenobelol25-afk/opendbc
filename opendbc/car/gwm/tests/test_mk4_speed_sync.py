@@ -30,6 +30,7 @@ class TestMk4SpeedSync(unittest.TestCase):
     self.cc.speed_sync_clicks = 0
     self.cc.speed_sync_armed = False
     self.cc.speed_sync_last_op = None
+    self.cc.speed_sync_gas_recent = 0
     self.cam = 0
     self.clicks = 0
 
@@ -45,13 +46,19 @@ class TestMk4SpeedSync(unittest.TestCase):
     self.cam = kph
     self._run(kph, 100)
 
+  def _gas(self, kph):
+    """overtake on the pedal; openpilot raises its set speed on the release frame (cruise.py)"""
+    self._run(kph, 30, gas=True, long_active=False, state=GAS_OVERRIDE)
+
   def test_gas_raise_is_clicked_up(self):
     self._synced(60)
+    self._gas(60)
     self._run(85, 2000)
     self.assertEqual((self.clicks, self.cam), (5, 85))
 
   def test_off_grid_camera_lands_on_grid(self):
     self._synced(34)
+    self._gas(34)
     self._run(45, 2000)
     self.assertEqual((self.clicks, self.cam), (3, 45))  # 34 -> 35 -> 40 -> 45 (1e8 28:30: two clicks took 34 to 40)
 
@@ -81,6 +88,22 @@ class TestMk4SpeedSync(unittest.TestCase):
     self._run(60, 500)
     self.assertEqual((self.clicks, self.cam), (0, 60))
 
+  def test_wheel_up_then_down_before_openpilot_follows(self):
+    # Terra T1: UP at 0 s, DOWN at 0.45 s: the camera is back at 60 before openpilot's delayed UP reaches 65
+    self._synced(60)
+    self.cam = 65
+    self._run(60, 25)
+    self.cam = 60
+    self._run(60, 25)
+    self._run(65, 50)
+    self._run(60, 500)
+    self.assertEqual((self.clicks, self.cam), (0, 60))
+
+  def test_set_speed_rise_without_gas_does_not_click(self):
+    self._synced(60)
+    self._run(85, 2000)
+    self.assertEqual(self.clicks, 0)
+
   def test_rise_while_lat_only_does_not_click_on_engage(self):
     self._synced(60)
     self._run(85, 100, state=AVAILABLE, long_active=False)  # openpilot set speed rises while lat-only
@@ -90,6 +113,7 @@ class TestMk4SpeedSync(unittest.TestCase):
 
   def test_unset_set_speed_never_clicks(self):
     self._synced(60)
+    self._gas(60)
     self._run(85, 1)
     self.cc.speed_sync_wait = 0
     self._run(255, 10)  # V_CRUISE_UNSET
@@ -111,16 +135,19 @@ class TestMk4SpeedSync(unittest.TestCase):
     for kw in ({"gas": True}, {"long_active": False}, {"state": AVAILABLE}, {"state": GAS_OVERRIDE}):
       self.setUp()
       self._synced(60)
+      self._gas(60)
       self._run(85, 500, **kw)
       self.assertEqual(self.clicks, 0, kw)
 
   def test_clicks_are_spaced(self):
     self._synced(30)
+    self._gas(30)
     self._run(145, MK4_SPEED_SYNC_GAP_FRAMES * 4)
     self.assertLessEqual(self.clicks, 3)
 
   def test_gives_up_if_the_camera_ignores_clicks(self):
     self._synced(60)
+    self._gas(60)
     self._run(100, MK4_SPEED_SYNC_GAP_FRAMES * (MK4_SPEED_SYNC_MAX_CLICKS + 10), react=False)
     self.assertEqual(self.clicks, MK4_SPEED_SYNC_MAX_CLICKS)
 

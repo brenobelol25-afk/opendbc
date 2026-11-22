@@ -55,6 +55,14 @@ MK4_CLUSTER_PASSTHROUGH = True
 MK4_SPEED_SYNC_STEP = 5            # kph per camera click
 MK4_SPEED_SYNC_GAP_FRAMES = 40     # 0.4 s between clicks: the camera's 10 Hz 0x2AB shows each step first
 MK4_SPEED_SYNC_MAX_CLICKS = 25     # per target set speed, in case the camera ignores the clicks
+MK4_SPEED_SYNC_GAS_FRAMES = 50     # a set-speed rise counts as a gas raise only within 0.5 s of the pedal being down
+MK4_ANGLE_LPF_DT = 0.02            # the angle command runs at 50 Hz
+
+
+def mk4_angle_lpf(prev: float, target: float, v_kph: float) -> float:
+  """One step of the MK4 requested-angle low-pass (see CarControllerParams.MK4_ANGLE_LPF_*)."""
+  tau = float(np.interp(v_kph, CarControllerParams.MK4_ANGLE_LPF_V, CarControllerParams.MK4_ANGLE_LPF_TAU))
+  return prev + MK4_ANGLE_LPF_DT / (tau + MK4_ANGLE_LPF_DT) * (target - prev)
 
 
 # MK4 regen-lead: BRAKE_GAS_STATE (regen enable) uses a light accel hysteresis so cruise chatter around
@@ -86,6 +94,7 @@ class CarController(CarControllerBase):
     self.packer = CANPacker(dbc_names[Bus.main])
     self.apply_torque_last = 0
     self.apply_angle_last = 0.0
+    self.angle_lpf = 0.0             # MK4: low-passed requested angle; follows the wheel while lateral is off
     self.CAN = gwmcan.CanBus(CP)
     self.accel = 0.0
     self.is_mk4 = CP.carFingerprint == CAR.GWM_HAVAL_H6_MK4
@@ -110,6 +119,7 @@ class CarController(CarControllerBase):
     self.speed_sync_clicks = 0       # MK4: UP clicks sent since openpilot's set speed last rose
     self.speed_sync_armed = False    # MK4: openpilot's set speed rose and the camera has not caught up yet
     self.speed_sync_last_op: int | None = None
+    self.speed_sync_gas_recent = 0   # MK4: frames left in which a set-speed rise is attributed to the gas pedal
 
   def update_quiet_cancel(self, CC, gas_pressed: bool, camera_deactivated: bool = False, camera_exit_flag: bool = False):
     # Quiet-cancel grace: on disengage, mask the camera's 0x1a->0x0a step on the 0x2AB re-TX (see
@@ -219,10 +229,13 @@ class CarController(CarControllerBase):
     op_kph = int(round(float(hud.setSpeed) * CV.MS_TO_KPH)) if hud.speedVisible else 0
     valid = 0 < op_kph < 200
     cam_next = (acc_stock_raw[22] // MK4_SPEED_SYNC_STEP + 1) * MK4_SPEED_SYNC_STEP
+    self.speed_sync_gas_recent = MK4_SPEED_SYNC_GAS_FRAMES if gas_pressed else max(0, self.speed_sync_gas_recent - 1)
     if valid:
       if self.speed_sync_last_op is not None and op_kph != self.speed_sync_last_op:
         # arm only when openpilot rose and the camera is behind (a driver UP click moves the camera first)
-        self.speed_sync_armed = op_kph > self.speed_sync_last_op and cam_next <= op_kph
+        # and only right after the gas pedal: a delayed wheel-UP step must not arm (Terra T1: UP then a quick DOWN
+        # returns the camera to 60 before openpilot reaches 65; arming there would click the camera back to 65)
+        self.speed_sync_armed = op_kph > self.speed_sync_last_op and cam_next <= op_kph and self.speed_sync_gas_recent > 0
         self.speed_sync_clicks = 0
         self.speed_sync_wait = MK4_SPEED_SYNC_GAP_FRAMES  # let the camera settle first
       self.speed_sync_last_op = op_kph
@@ -303,6 +316,11 @@ class CarController(CarControllerBase):
         # through, then limit lateral jerk + accel via the vehicle model (Tesla-style). The helper holds the
         # current wheel angle when not lat_active, giving a bumpless hand-back on driver override.
         target_angle = actuators.steeringAngleDeg
+        if self.is_mk4:
+          # start from the wheel on every engage (bumpless), then low-pass the model's frame-to-frame jitter
+          self.angle_lpf = (mk4_angle_lpf(self.angle_lpf, target_angle, float(CS.out.vEgoRaw) * CV.MS_TO_KPH)
+                            if lat_active else float(CS.out.steeringAngleDeg))
+          target_angle = self.angle_lpf
         apply_angle = apply_steer_angle_limits_vm(target_angle, self.apply_angle_last,
                                                   CS.out.vEgoRaw, CS.out.steeringAngleDeg, lat_active,
                                                   CarControllerParams, self.VM)

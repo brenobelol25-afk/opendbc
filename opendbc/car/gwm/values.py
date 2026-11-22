@@ -34,7 +34,12 @@ class CarControllerParams:
   MK4_ANGLE_RATE_HIGH = 1.0      # >= MK4_ANGLE_RATE_V_HI (matches ANGLE_LIMITS.MAX_ANGLE_RATE)
   MK4_ANGLE_RATE_V_LO = 25.0     # kph
   MK4_ANGLE_RATE_V_HI = 45.0     # kph
-
+  # MK4 low-pass on the requested angle (first order, 50 Hz), time constant by speed. The model's curvature
+  # alternates frame to frame (route 1ec: +0.4 -> -3.2e-3/m in 0.1 s at 5 kph, +-3 deg of wheel); the rate limits
+  # above pass it straight to the wheel. Offline on 1ec this removes ~90% of the frame-to-frame jitter in every
+  # speed bin; the highway tau is kept short (lag).
+  MK4_ANGLE_LPF_V = [0., 20., 50., 80.]          # kph
+  MK4_ANGLE_LPF_TAU = [0.25, 0.15, 0.08, 0.06]   # s
 
   # MK4: clamp the commanded angle to within this many deg of the MEASURED wheel. The EPS under-executes
   # angle offsets (~0.76x), so when the wheel trails, the model winds the command far past it (rails to
