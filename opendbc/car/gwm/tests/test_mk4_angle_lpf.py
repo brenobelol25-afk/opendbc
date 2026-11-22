@@ -2,8 +2,12 @@
 5 kph while stopping behind a car, ~1 deg at highway); the wheel followed it. The filter must damp that jitter and
 still follow a real steering change quickly at highway speed."""
 import unittest
+from types import SimpleNamespace
 
-from opendbc.car.gwm.carcontroller import MK4_ANGLE_LPF_DT, mk4_angle_lpf
+from opendbc.car.gwm.carcontroller import CarController, MK4_ANGLE_LPF_DT, mk4_angle_lpf
+from opendbc.car.gwm.interface import CarInterface
+from opendbc.car.gwm.values import CAR
+from opendbc.car.vehicle_model import VehicleModel
 
 
 def _run(targets, v_kph, start=0.0):
@@ -29,6 +33,31 @@ class TestMk4AngleLpf(unittest.TestCase):
   def test_no_steady_state_error(self):
     for v in (0, 30, 60, 120):
       self.assertAlmostEqual(_run([7.5] * 500, v)[-1], 7.5, places=3)
+
+
+class TestMk4AngleCommandAntiWindup(unittest.TestCase):
+  """Terra X1: the EPS clamp held the command at the wheel while the filter kept integrating a 20 deg target; after
+  the target reversed and the EPS obeyed again, the command went 1 -> 4 deg the old way."""
+  def setUp(self):
+    CP = CarInterface.get_non_essential_params(CAR.GWM_HAVAL_H6_MK4)
+    self.cc = CarController.__new__(CarController)
+    self.cc.CP, self.cc.VM, self.cc.is_mk4 = CP, VehicleModel(CP), True
+    self.cc.apply_angle_last, self.cc.angle_lpf = 0.0, 0.0
+
+  def _step(self, target, wheel, obeying, kph=5.0):
+    CS = SimpleNamespace(out=SimpleNamespace(vEgoRaw=kph / 3.6, steeringAngleDeg=wheel),
+                         eps_stock_values={"A_RX_STEER_REQUESTED": 1 if obeying else 2})
+    a = self.cc.angle_command(target, CS, True)
+    self.cc.apply_angle_last = a
+    return a
+
+  def test_no_old_direction_push_after_eps_reacquires(self):
+    self._step(0.0, 0.0, True)
+    for _ in range(50):  # 1 s: target 20 deg, EPS not obeying, wheel stays at 0
+      self._step(20.0, 0.0, False)
+    out = [self._step(0.0, 0.0, True) for _ in range(50)]  # target back to 0, EPS obeys again
+    self.assertLessEqual(max(out), 1.0 + 1e-6)
+    self.assertLess(out[-1], 0.2)
 
 
 if __name__ == "__main__":

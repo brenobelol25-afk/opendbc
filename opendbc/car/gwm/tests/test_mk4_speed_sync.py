@@ -99,6 +99,18 @@ class TestMk4SpeedSync(unittest.TestCase):
     self._run(60, 500)
     self.assertEqual((self.clicks, self.cam), (0, 60))
 
+  def test_wheel_up_during_a_sync_keeps_it_going(self):
+    # Terra X2: gas raise 60 -> 100, camera caught up to 85, then the driver scrolls UP: camera +5 first, openpilot
+    # 100 -> 105 ~0.5 s later; the sync must continue to 105
+    self._synced(60)
+    self._gas(60)
+    self._run(100, MK4_SPEED_SYNC_GAP_FRAMES * 6)
+    self.assertEqual(self.cam, 85)
+    self.cam = 90
+    self._run(100, 40)
+    self._run(105, 2000)
+    self.assertEqual(self.cam, 105)
+
   def test_set_speed_rise_without_gas_does_not_click(self):
     self._synced(60)
     self._run(85, 2000)

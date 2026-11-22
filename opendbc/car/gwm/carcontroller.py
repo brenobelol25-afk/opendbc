@@ -220,6 +220,46 @@ class CarController(CarControllerBase):
       hide_icc=not cruise_active,
     )
 
+  def angle_command(self, target_angle: float, CS, lat_active: bool) -> float:
+    """Angle path: MK4 low-pass, then the VM jerk/accel limits, the MK4 low-speed rate cap and the clamp around the
+    measured wheel. The low-pass state is reconciled with the final command (anti-windup): while the EPS clamp holds
+    the command near the wheel, the filter must not keep integrating the target (Terra X1: a 20 deg target held off
+    at 0 deg pushed 1 -> 4 deg the old way after the target reversed)."""
+    if self.is_mk4:
+      # start from the wheel on every engage (bumpless), then low-pass the model's frame-to-frame jitter
+      self.angle_lpf = (mk4_angle_lpf(self.angle_lpf, target_angle, float(CS.out.vEgoRaw) * CV.MS_TO_KPH)
+                        if lat_active else float(CS.out.steeringAngleDeg))
+      target_angle = self.angle_lpf
+    apply_angle = apply_steer_angle_limits_vm(target_angle, self.apply_angle_last,
+                                              CS.out.vEgoRaw, CS.out.steeringAngleDeg, lat_active,
+                                              CarControllerParams, self.VM)
+    # MK4 low-speed hunt damp: VM jerk already softens with v^2, but routes 70/72/73 still had
+    # cmd reversals 2–3× the wheel below ~40 kph. Extra rate schedule on top of MAX_ANGLE_RATE.
+    if self.is_mk4 and lat_active:
+      v_kph = float(CS.out.vEgoRaw) * CV.MS_TO_KPH
+      max_rate = float(np.interp(
+        v_kph,
+        [CarControllerParams.MK4_ANGLE_RATE_V_LO, CarControllerParams.MK4_ANGLE_RATE_V_HI],
+        [CarControllerParams.MK4_ANGLE_RATE_LOW, CarControllerParams.MK4_ANGLE_RATE_HIGH],
+      ))
+      apply_angle = float(np.clip(apply_angle,
+                                  self.apply_angle_last - max_rate,
+                                  self.apply_angle_last + max_rate))
+    # MK4: stop the command from winding far past the measured wheel during EPS under-execution
+    # (see MK4_ANGLE_ERROR_MAX). When the EPS is not granting angle authority (A_RX != 1), use a
+    # tighter band so we don't keep pushing opposite-signed commands into a non-tracking EPS.
+    # MK3 (torque path) is unaffected.
+    if self.CP.carFingerprint == CAR.GWM_HAVAL_H6_MK4 and lat_active:
+      eps_obeying = int(CS.eps_stock_values.get("A_RX_STEER_REQUESTED", 1)) == 1
+      err_max = (CarControllerParams.MK4_ANGLE_ERROR_MAX if eps_obeying
+                 else CarControllerParams.MK4_ANGLE_ERROR_MAX_NOT_OBEYING)
+      apply_angle = float(np.clip(apply_angle,
+                                  CS.out.steeringAngleDeg - err_max,
+                                  CS.out.steeringAngleDeg + err_max))
+    if self.is_mk4 and lat_active:
+      self.angle_lpf = apply_angle
+    return apply_angle
+
   def speed_sync_click(self, CC, acc_stock_raw: bytes, gas_pressed: bool) -> bool:
     """True when an UP click should be sent to the camera this frame, so its set speed (the one the cluster shows)
     catches up with openpilot's after a gas-pedal raise. Armed only when openpilot's own set speed rises: a driver
@@ -235,7 +275,9 @@ class CarController(CarControllerBase):
         # arm only when openpilot rose and the camera is behind (a driver UP click moves the camera first)
         # and only right after the gas pedal: a delayed wheel-UP step must not arm (Terra T1: UP then a quick DOWN
         # returns the camera to 60 before openpilot reaches 65; arming there would click the camera back to 65)
-        self.speed_sync_armed = op_kph > self.speed_sync_last_op and cam_next <= op_kph and self.speed_sync_gas_recent > 0
+        # A rise during a sync already under way (e.g. a wheel UP while catching up) keeps it going (Terra X2).
+        self.speed_sync_armed = (op_kph > self.speed_sync_last_op and cam_next <= op_kph
+                                 and (self.speed_sync_gas_recent > 0 or self.speed_sync_armed))
         self.speed_sync_clicks = 0
         self.speed_sync_wait = MK4_SPEED_SYNC_GAP_FRAMES  # let the camera settle first
       self.speed_sync_last_op = op_kph
@@ -315,38 +357,7 @@ class CarController(CarControllerBase):
         # MK4: 14-bit angle command (STEER_REQUEST) in STEER_CMD. Command the controller's wheel angle straight
         # through, then limit lateral jerk + accel via the vehicle model (Tesla-style). The helper holds the
         # current wheel angle when not lat_active, giving a bumpless hand-back on driver override.
-        target_angle = actuators.steeringAngleDeg
-        if self.is_mk4:
-          # start from the wheel on every engage (bumpless), then low-pass the model's frame-to-frame jitter
-          self.angle_lpf = (mk4_angle_lpf(self.angle_lpf, target_angle, float(CS.out.vEgoRaw) * CV.MS_TO_KPH)
-                            if lat_active else float(CS.out.steeringAngleDeg))
-          target_angle = self.angle_lpf
-        apply_angle = apply_steer_angle_limits_vm(target_angle, self.apply_angle_last,
-                                                  CS.out.vEgoRaw, CS.out.steeringAngleDeg, lat_active,
-                                                  CarControllerParams, self.VM)
-        # MK4 low-speed hunt damp: VM jerk already softens with v^2, but routes 70/72/73 still had
-        # cmd reversals 2–3× the wheel below ~40 kph. Extra rate schedule on top of MAX_ANGLE_RATE.
-        if self.is_mk4 and lat_active:
-          v_kph = float(CS.out.vEgoRaw) * CV.MS_TO_KPH
-          max_rate = float(np.interp(
-            v_kph,
-            [CarControllerParams.MK4_ANGLE_RATE_V_LO, CarControllerParams.MK4_ANGLE_RATE_V_HI],
-            [CarControllerParams.MK4_ANGLE_RATE_LOW, CarControllerParams.MK4_ANGLE_RATE_HIGH],
-          ))
-          apply_angle = float(np.clip(apply_angle,
-                                      self.apply_angle_last - max_rate,
-                                      self.apply_angle_last + max_rate))
-        # MK4: stop the command from winding far past the measured wheel during EPS under-execution
-        # (see MK4_ANGLE_ERROR_MAX). When the EPS is not granting angle authority (A_RX != 1), use a
-        # tighter band so we don't keep pushing opposite-signed commands into a non-tracking EPS.
-        # MK3 (torque path) is unaffected.
-        if self.CP.carFingerprint == CAR.GWM_HAVAL_H6_MK4 and lat_active:
-          eps_obeying = int(CS.eps_stock_values.get("A_RX_STEER_REQUESTED", 1)) == 1
-          err_max = (CarControllerParams.MK4_ANGLE_ERROR_MAX if eps_obeying
-                     else CarControllerParams.MK4_ANGLE_ERROR_MAX_NOT_OBEYING)
-          apply_angle = float(np.clip(apply_angle,
-                                      CS.out.steeringAngleDeg - err_max,
-                                      CS.out.steeringAngleDeg + err_max))
+        apply_angle = self.angle_command(actuators.steeringAngleDeg, CS, lat_active)
         can_sends.append(gwmcan.create_steer_command_angle(
           self.packer,
           self.CAN,
