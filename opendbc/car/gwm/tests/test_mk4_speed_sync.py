@@ -70,6 +70,31 @@ class TestMk4SpeedSync(unittest.TestCase):
     self._run(65, 500)
     self.assertEqual(self.clicks, 0)
 
+  def test_driver_up_then_down_is_not_undone(self):
+    # UP: camera 60 -> 65 first, openpilot 0.4 s later; DOWN 0.05 s after that: camera back to 60, openpilot ~0.5 s later
+    self._synced(60)
+    self.cam = 65
+    self._run(60, 40)
+    self._run(65, 5)
+    self.cam = 60
+    self._run(65, 50)
+    self._run(60, 500)
+    self.assertEqual((self.clicks, self.cam), (0, 60))
+
+  def test_rise_while_lat_only_does_not_click_on_engage(self):
+    self._synced(60)
+    self._run(85, 100, state=AVAILABLE, long_active=False)  # openpilot set speed rises while lat-only
+    self._run(85, 1)                                         # first engaged frame still carries it
+    self._run(60, 500)                                       # then the re-initialized set speed
+    self.assertEqual(self.clicks, 0)
+
+  def test_unset_set_speed_never_clicks(self):
+    self._synced(60)
+    self._run(85, 1)
+    self.cc.speed_sync_wait = 0
+    self._run(255, 10)  # V_CRUISE_UNSET
+    self.assertEqual(self.clicks, 0)
+
   def test_stale_set_speed_on_reengage_sends_nothing(self):
     self._run(100, 100, long_active=False)  # previous session's set speed while off
     self.cam = 60

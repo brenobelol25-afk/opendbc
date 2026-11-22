@@ -217,19 +217,23 @@ class CarController(CarControllerBase):
     and a stale set speed on re-engage must not click. Clicks only while ACC is engaged and the camera is activated."""
     hud = CC.hudControl
     op_kph = int(round(float(hud.setSpeed) * CV.MS_TO_KPH)) if hud.speedVisible else 0
-    if 0 < op_kph < 200:
+    valid = 0 < op_kph < 200
+    cam_next = (acc_stock_raw[22] // MK4_SPEED_SYNC_STEP + 1) * MK4_SPEED_SYNC_STEP
+    if valid:
       if self.speed_sync_last_op is not None and op_kph != self.speed_sync_last_op:
-        self.speed_sync_armed = op_kph > self.speed_sync_last_op
+        # arm only when openpilot rose and the camera is behind (a driver UP click moves the camera first)
+        self.speed_sync_armed = op_kph > self.speed_sync_last_op and cam_next <= op_kph
         self.speed_sync_clicks = 0
         self.speed_sync_wait = MK4_SPEED_SYNC_GAP_FRAMES  # let the camera settle first
       self.speed_sync_last_op = op_kph
     if self.speed_sync_wait > 0:
       self.speed_sync_wait -= 1
       return False
+    if not (CC.longActive or gas_pressed):
+      self.speed_sync_armed = False  # lat-only / disengaged: a stale set speed must not click on re-engage
     cam_active = ((acc_stock_raw[18] >> 3) & 0x7) == 3
-    if not (self.speed_sync_armed and CC.longActive and cam_active and not gas_pressed):
+    if not (self.speed_sync_armed and valid and CC.longActive and cam_active and not gas_pressed):
       return False
-    cam_next = (acc_stock_raw[22] // MK4_SPEED_SYNC_STEP + 1) * MK4_SPEED_SYNC_STEP
     if cam_next > op_kph or self.speed_sync_clicks >= MK4_SPEED_SYNC_MAX_CLICKS:
       self.speed_sync_armed = False
       return False
