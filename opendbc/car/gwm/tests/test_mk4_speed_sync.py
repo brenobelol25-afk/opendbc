@@ -111,6 +111,14 @@ class TestMk4SpeedSync(unittest.TestCase):
     self._run(105, 2000)
     self.assertEqual(self.cam, 105)
 
+  def test_engage_right_after_gas_while_disengaged_does_not_click(self):
+    # Neon X3: accelerate on the gas while disengaged (set speed hidden), engage within the gas window at a higher
+    # speed: the re-initialized set speed is not a gas raise
+    self._synced(60)
+    self._run(0, 100, gas=True, long_active=False, state=AVAILABLE)
+    self._run(100, 500)
+    self.assertEqual(self.clicks, 0)
+
   def test_set_speed_rise_without_gas_does_not_click(self):
     self._synced(60)
     self._run(85, 2000)

@@ -55,7 +55,7 @@ MK4_CLUSTER_PASSTHROUGH = True
 MK4_SPEED_SYNC_STEP = 5            # kph per camera click
 MK4_SPEED_SYNC_GAP_FRAMES = 40     # 0.4 s between clicks: the camera's 10 Hz 0x2AB shows each step first
 MK4_SPEED_SYNC_MAX_CLICKS = 25     # per target set speed, in case the camera ignores the clicks
-MK4_SPEED_SYNC_GAS_FRAMES = 50     # a set-speed rise counts as a gas raise only within 0.5 s of the pedal being down
+MK4_SPEED_SYNC_GAS_FRAMES = 20     # a set-speed rise counts as a gas raise only within 0.2 s of the pedal (it lands 1-3 frames after release)
 MK4_ANGLE_LPF_DT = 0.02            # the angle command runs at 50 Hz
 
 
@@ -281,6 +281,8 @@ class CarController(CarControllerBase):
         self.speed_sync_clicks = 0
         self.speed_sync_wait = MK4_SPEED_SYNC_GAP_FRAMES  # let the camera settle first
       self.speed_sync_last_op = op_kph
+    else:
+      self.speed_sync_last_op = None  # set speed hidden (disengaged): the next engage is not a rise (Neon X3)
     if self.speed_sync_wait > 0:
       self.speed_sync_wait -= 1
       return False
