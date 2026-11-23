@@ -45,9 +45,9 @@ class TestMk4EndToEnd(unittest.TestCase):
       frames.append(self.packer.make_can_msg(name, bus, values))
     return self.CI.update([(self.t, frames)])
 
-  def _apply(self, lat_active=False, angle=0.0):
+  def _apply(self, lat_active=False, angle=0.0, enabled=None):
     CC = structs.CarControl.new_message()
-    CC.enabled = lat_active
+    CC.enabled = lat_active if enabled is None else enabled
     CC.latActive = lat_active
     CC.actuators.steeringAngleDeg = angle
     return self.CI.apply(CC.as_reader(), self.t)[1]  # card hands the carcontroller a reader (sm['carControl'])
@@ -81,21 +81,28 @@ class TestMk4EndToEnd(unittest.TestCase):
     self.assertEqual(len(steer), 1)
     self.assertEqual((steer[0][21], steer[0][22]), (0x1F, 0x81))
 
-  def _eps_not_obeying(self, frames, desired):
+  def _eps_not_obeying(self, frames, desired, enabled=True):
+    """controlsd's loop: latActive drops while carState reports the fault (controlsd.py CC.latActive)."""
     ret = None
+    faults = []
     for _ in range(frames):
       ret = self._update(("RX_STEER_RELATED", 0, {"A_RX_STEER_REQUESTED": 2}))
-      self._apply(lat_active=True, angle=desired)
-    return ret
+      faults.append(ret.steerFaultTemporary)
+      self._apply(lat_active=enabled and not ret.steerFaultTemporary, angle=desired, enabled=enabled)
+    return ret, faults
 
   def test_eps_not_obeying_hands_off_raises_a_fault(self):
     # wheel at 0, plan at 10 deg, EPS refusing, no driver torque: the steering stopped and nothing said so
-    self.assertFalse(self._eps_not_obeying(MK4_EPS_FAULT_FRAMES, 10.0).steerFaultTemporary)
-    self.assertTrue(self._eps_not_obeying(5, 10.0).steerFaultTemporary)
+    self.assertFalse(self._eps_not_obeying(MK4_EPS_FAULT_FRAMES, 10.0)[0].steerFaultTemporary)
+    # held through the 3 s soft disable, though latActive dropped and stopped the counter
+    _, faults = self._eps_not_obeying(300, 10.0)
+    self.assertTrue(all(faults[5:]))
+    # selfdrived disengaged: the fault clears so the next engage starts fresh
+    self.assertFalse(any(self._eps_not_obeying(3, 10.0, enabled=False)[1][1:]))
 
   def test_eps_not_obeying_on_the_plan_is_not_a_fault(self):
     # the spurious highway A_RX=2 (route 103): the wheel stays on the plan
-    self.assertFalse(self._eps_not_obeying(MK4_EPS_FAULT_FRAMES * 3, 0.5).steerFaultTemporary)
+    self.assertFalse(any(self._eps_not_obeying(MK4_EPS_FAULT_FRAMES * 3, 0.5)[1]))
 
 
 if __name__ == "__main__":

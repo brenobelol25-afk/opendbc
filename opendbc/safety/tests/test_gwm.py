@@ -230,6 +230,12 @@ class TestGwmOpCruiseSafety(unittest.TestCase):
     self._rx(self.packer.make_can_msg_safety("GEAR_STALK", 0, {"STALK_DOWN": 0, "STALK_UP": 1}))
     self.assertFalse(self.safety.get_controls_allowed())
 
+  def test_up_and_down_together_disarm(self):
+    # 0xC7 has no checksum/counter: a corrupt frame with both bits set must not arm (cancel wins)
+    self._rx(self._gear_stalk_msg(False))
+    self._rx(self.packer.make_can_msg_safety("GEAR_STALK", 0, {"STALK_DOWN": 1, "STALK_UP": 1, "STALK_FURTHER": 1}))
+    self.assertFalse(self.safety.get_controls_allowed())
+
   def test_no_engage_without_rising_edge(self):
     # a held STALK_DOWN (no rest in between) must not re-arm after a cancel
     self._rx(self._gear_stalk_msg(True))
@@ -406,8 +412,13 @@ class TestGwmMk4AngleSafety(common.AngleSteeringSafetyTest):
   def _brake(self, pressed):
     self._rx(self.packer.make_can_msg_safety("BRAKE2", 0, {"PEDAL_BRAKE_PRESSED": int(pressed)}))
 
-  def _detent(self):
-    self._rx(self.packer.make_can_msg_safety("GEAR_STALK", 0, {"STALK_DOWN": 1, "STALK_FURTHER": 1}))
+  def _stalk(self, **values):
+    self._rx(self.packer.make_can_msg_safety("GEAR_STALK", 0, values))
+
+  def _detent(self, release_first=True):
+    if release_first:
+      self._stalk()
+    self._stalk(STALK_DOWN=1, STALK_FURTHER=1)
 
   def test_active_long_blocked_after_brake_until_detent(self):
     # MADS: the brake ends ACC and keeps steering; only the detent brings ACC back, so the panda must not accept
@@ -426,11 +437,31 @@ class TestGwmMk4AngleSafety(common.AngleSteeringSafetyTest):
     # selfdrived: a detent with the brake down engages steering only (H6Mads.update), until the next detent
     self._brake(True)
     self._detent()
-    self._brake(True)
     self._brake(False)
     self.assertFalse(self._tx(self._acc_cmd_msg(100, 0)))
     self._detent()
     self.assertTrue(self._tx(self._acc_cmd_msg(100, 0)))
+
+  def test_detent_held_past_the_brake_release_stays_blocked(self):
+    # a ~200 ms detent spans several 0xC7 frames; selfdrived saw the setCruise edge with the brake down (lat-only)
+    self._brake(True)
+    self._detent()
+    self._brake(False)
+    self._detent(release_first=False)
+    self.assertFalse(self._tx(self._acc_cmd_msg(100, 0)))
+    self._detent()
+    self.assertTrue(self._tx(self._acc_cmd_msg(100, 0)))
+
+  def test_further_up_cancel_does_not_rearm_long(self):
+    # FURTHER_UP sets STALK_FURTHER too; after it, a gentle DOWN engages steering only
+    self._brake(True)
+    self._brake(False)
+    self._stalk(STALK_UP=1, STALK_FURTHER=1)
+    self.assertFalse(self.safety.get_controls_allowed())
+    self._stalk()
+    self._stalk(STALK_DOWN=1)
+    self.assertTrue(self.safety.get_controls_allowed())
+    self.assertFalse(self._tx(self._acc_cmd_msg(100, 0)))
 
   def test_active_long_blocked_while_mk4_gas(self):
     # MK4's pedal is GAS_PEDAL_USER (0xB5); 0x60 GAS_POSITION stays 0 on this car
@@ -439,6 +470,9 @@ class TestGwmMk4AngleSafety(common.AngleSteeringSafetyTest):
       self._rx(self.packer.make_can_msg_safety("GAS_PEDAL", 0, {"GAS_PEDAL_USER": 10}))
     self.assertTrue(self.safety.get_controls_allowed())
     self.assertTrue(self._tx(self._acc_cmd_msg(0, 0)))
+    self.assertFalse(self._tx(self._acc_cmd_msg(100, 0)))
+    # the MK3 gas message keeps arriving at 0 on the MK4 and must not clear the pedal
+    self._rx(self.packer.make_can_msg_safety("CAR_OVERALL_SIGNALS2", 0, {"GAS_POSITION": 0}, fix_checksum=checksum))
     self.assertFalse(self._tx(self._acc_cmd_msg(100, 0)))
     for _ in range(2):
       self._rx(self.packer.make_can_msg_safety("GAS_PEDAL", 0, {"GAS_PEDAL_USER": 0}))

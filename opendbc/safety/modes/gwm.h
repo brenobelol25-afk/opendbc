@@ -28,6 +28,7 @@ static bool gear_stalk_down_prev = false;
 // active longitudinal blocked after the pedal is released; only the detent (STALK_FURTHER) re-arms ACC, the one
 // gesture openpilot re-enables ACC on (carstate update_button_enable: setCruise only).
 static bool gwm_long_blocked = false;
+static bool gear_stalk_detent_prev = false;
 // MK4 steers by angle (FLAG_GWM_ANGLE_CONTROL): STEER_CMD carries a 14-bit angle at bytes 17-18
 // instead of the MK3 10-bit torque at bytes 12-13. Set in gwm_init from the safety param.
 static bool gwm_angle_control = false;
@@ -168,19 +169,26 @@ static void gwm_rx_hook(const CANPacket_t *msg) {
       }
       // Any stalk UP turns everything off, as in carstate (mk4_stalk_cancel): a light tap sets only STALK_UP, the
       // 0xA1 cancel bit needs the UP detent (route 1b9).
-      if (GET_BIT(msg, 13U)) {
+      // 0xC7 has no checksum or counter: a frame with both UP and DOWN set must disarm, not arm (cancel wins, as on
+      // 0xA1). The real lever never sets both.
+      bool stalk_up = GET_BIT(msg, 13U);
+      bool stalk_down = GET_BIT(msg, 14U) && !stalk_up;
+      if (stalk_up) {
         acc_main_on = false;
       }
-      bool stalk_down = GET_BIT(msg, 14U);
       if (stalk_down && !gear_stalk_down_prev) {
         acc_main_on = true;
       }
-      // the detent re-arms ACC; a brake held through it blocks it again on the next BRAKE2 frame (lat-only)
-      if (GET_BIT(msg, 12U)) {
+      // Only a fresh FURTHER_DOWN detent with the brake up re-arms ACC, as in selfdrived: setCruise fires on the
+      // rising edge (carstate) and H6Mads keeps a detent made with the brake held lat-only. STALK_FURTHER alone is
+      // not enough: FURTHER_UP (the cancel) sets it too, and a detent held past the brake release has no new edge.
+      bool stalk_detent = stalk_down && GET_BIT(msg, 12U);
+      if (stalk_detent && !gear_stalk_detent_prev && !brake_pressed) {
         gwm_long_blocked = false;
       }
       pcm_cruise_check(acc_main_on);
       gear_stalk_down_prev = stalk_down;
+      gear_stalk_detent_prev = stalk_detent;
     }
   }
 }
@@ -328,10 +336,11 @@ static safety_config gwm_init(uint16_t param) {
 
   // OP_CRUISE and ANGLE_CONTROL describe the car (MK4), not an experimental feature: read them in release builds too,
   // or a release panda would run MK3 torque safety on the MK4 angle command. Only alpha longitudinal stays debug-only.
-  const uint16_t FLAG_GWM_OP_CRUISE = 2;
-  const uint16_t FLAG_GWM_ANGLE_CONTROL = 4;
+  const uint16_t FLAG_GWM_OP_CRUISE = 2U;
+  const uint16_t FLAG_GWM_ANGLE_CONTROL = 4U;
   bool gwm_longitudinal = false;
   gear_stalk_down_prev = false;
+  gear_stalk_detent_prev = false;
   gwm_long_blocked = false;
   gwm_op_cruise = GET_FLAG(param, FLAG_GWM_OP_CRUISE);
   gwm_angle_control = GET_FLAG(param, FLAG_GWM_ANGLE_CONTROL);
@@ -339,7 +348,7 @@ static safety_config gwm_init(uint16_t param) {
     disengage_on_brake = false;
   }
 #ifdef ALLOW_DEBUG
-  const int FLAG_GWM_LONG_CONTROL = 1;
+  const uint16_t FLAG_GWM_LONG_CONTROL = 1U;
   gwm_longitudinal = GET_FLAG(param, FLAG_GWM_LONG_CONTROL);
 #endif
 
@@ -348,7 +357,6 @@ static safety_config gwm_init(uint16_t param) {
   // cppcheck-suppress knownConditionTrueFalse
   safety_config ret = gwm_longitudinal ? BUILD_SAFETY_CFG(gwm_rx_checks, GWM_LONG_TX_MSGS) : \
                                           BUILD_SAFETY_CFG(gwm_rx_checks, GWM_TX_MSGS);
-  // cppcheck-suppress knownConditionTrueFalse
   if (gwm_op_cruise) {
     SET_RX_CHECKS(gwm_op_cruise_rx_checks, ret);
   }

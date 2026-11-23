@@ -44,7 +44,9 @@ class CarInterface(CarInterfaceBase):
 
   def __init__(self, CP):
     super().__init__(CP)
+    self.enabled = False
     self.lat_active = False
+    self.mk4_eps_fault = False    # latched until disengage, see update()
     self.isEPSobeying = True
     self.steer_fault_temporary_counter = 0
     self.recent_grab = 0    # MK4: frames remaining in the hands-on hold-off (see MK4_GRAB_* above)
@@ -55,6 +57,7 @@ class CarInterface(CarInterfaceBase):
     self.last_gac_press_frame = -self.GAC_SYNC_INTERVAL    # self.frame comes from CarInterfaceBase
 
   def apply(self, CC, now_nanos):
+    self.enabled = CC.enabled
     self.lat_active = CC.latActive
     hud_control = CC.hudControl
     self.current_personality = hud_control.leadDistanceBars
@@ -101,7 +104,10 @@ class CarInterface(CarInterfaceBase):
       not_tracking = abs(ret.steeringAngleDeg - self.last_desired_angle) > MK4_ANGLE_TRACK_ERR
       self.steer_fault_temporary_counter = (self.steer_fault_temporary_counter + 1) \
                                             if (self.lat_active and not self.isEPSobeying and not hands_on and not_tracking) else 0
-      ret.steerFaultTemporary |= self.steer_fault_temporary_counter > MK4_EPS_FAULT_FRAMES
+      # Latched until disengage: controlsd drops latActive on the fault, which zeroes the counter above, so an
+      # unlatched fault cleared the next frame and the soft disable bounced back to enabled every ~1.5 s.
+      self.mk4_eps_fault = self.enabled and (self.mk4_eps_fault or self.steer_fault_temporary_counter > MK4_EPS_FAULT_FRAMES)
+      ret.steerFaultTemporary |= self.mk4_eps_fault
     else:
       self.steer_fault_temporary_counter = (self.steer_fault_temporary_counter + 1) if (self.lat_active and not self.isEPSobeying) \
                                             else 0
