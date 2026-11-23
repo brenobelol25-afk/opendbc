@@ -7,8 +7,6 @@ from opendbc.car.gwm.values import CAR, GwmSafetyFlags
 SteerControlType = structs.CarParams.SteerControlType
 
 ButtonType = structs.CarState.ButtonEvent.Type
-TransmissionType = structs.CarParams.TransmissionType
-
 # MK4 (angle control) hands-off latch for the steerTempUnavailable counter. The angle-path EPS flips
 # A_RX_STEER_REQUESTED to 2 ("driver override") at modest driver torque, so A_RX!=1 alone is NOT a
 # fault — it's a normal hands-on override. GWM exposes no dedicated EPS-inhibited signal (cf. Tesla
@@ -18,11 +16,13 @@ MK4_GRAB_TORQUE = 80          # |driver torque| marking a deliberate hands-on ov
 MK4_GRAB_HOLD_FRAMES = 150    # ~1.5 s: keep treating the wheel as hands-on after the last grab
 # A_RX==2 is NOT sufficient for a fault: at highway speed the EPS flips it to 2 for ~1 s while still executing
 # the command hands-off (route 103 seg10/11/12: A_RX=2 ~1 s, |actual-command| <= 0.6 deg, torque < 17 -> a
-# spurious "TAKE CONTROL"). A genuine limp/override has the wheel DIVERGING from the *applied* command
-# (carcontroller clip + CAN), not the latcontrol desired. Compare against apply_angle_last only.
-# Threshold clears the ~0.6 deg false-fire band (and ~2.4 deg actuator-delay lag) with margin; the clip
-# keeps |applied-meas| <= MK4_ANGLE_ERROR_MAX (4°), so this fires near the clip rail when EPS is not obeying.
-MK4_ANGLE_TRACK_ERR = 3.0     # deg; |steeringAngleDeg - applied apply_angle| above this = wheel off command
+# spurious "TAKE CONTROL"). So the fault also needs the wheel off the latcontrol DESIRED angle, for longer than
+# those episodes. Not the applied command: while A_RX != 1 the carcontroller clamps that to +-1 deg of the wheel
+# (MK4_ANGLE_ERROR_MAX_NOT_OBEYING), so "applied vs wheel > 3 deg" could never hold together with A_RX != 1 and the
+# fault never fired (full review 2026-11-22). Routes 1d4/1e8/1ec (298 min): latActive + A_RX != 1 + no grab +
+# |desired - wheel| > 3 deg never lasted more than 18 frames.
+MK4_ANGLE_TRACK_ERR = 3.0     # deg; |steeringAngleDeg - desired angle| above this = wheel off the plan
+MK4_EPS_FAULT_FRAMES = 150    # 1.5 s; the spurious highway A_RX=2 episodes last ~1 s
 
 
 def append_button_events(ret: structs.CarState, extra: list) -> None:
@@ -48,7 +48,7 @@ class CarInterface(CarInterfaceBase):
     self.isEPSobeying = True
     self.steer_fault_temporary_counter = 0
     self.recent_grab = 0    # MK4: frames remaining in the hands-on hold-off (see MK4_GRAB_* above)
-    self.last_commanded_angle = 0.0    # MK4: last apply_angle, for the tracking-error fault gate
+    self.last_desired_angle = 0.0    # MK4: last latcontrol desired angle, for the tracking-error fault gate
     self.current_personality = 0
     self.pcm_follow_distance = 0
     self.press_gac_button = False
@@ -58,14 +58,11 @@ class CarInterface(CarInterfaceBase):
     self.lat_active = CC.latActive
     hud_control = CC.hudControl
     self.current_personality = hud_control.leadDistanceBars
-    # Use the POST-carcontroller angle (carOutput / apply_angle_last), not CC.actuators which is the
-    # latcontrol *desired* before VM limits + MK4_ANGLE_ERROR_MAX clip. Comparing the wheel to the
-    # desired caused false TAKE CONTROL when A_RX!=1 but the EPS still tracked the clipped command
-    # (route 00000002--1599416482 seg14: desired vs wheel ~9.6°, clipped cmd stayed near wheel).
-    new_actuators, can_sends = super().apply(CC, now_nanos)
-    if self.CP.carFingerprint == CAR.GWM_HAVAL_H6_MK4:
-      self.last_commanded_angle = float(new_actuators.steeringAngleDeg)
-    return new_actuators, can_sends
+    # The desired angle, not the applied one (see MK4_ANGLE_TRACK_ERR). Route 00000002 seg14 once raised a false
+    # TAKE CONTROL on desired vs wheel ~9.6 deg; that was a hands-on override, which the grab hold-off and the
+    # 1.5 s count now exclude.
+    self.last_desired_angle = float(CC.actuators.steeringAngleDeg)
+    return super().apply(CC, now_nanos)
 
   def update(self, can_packets):
     # MK4: stash the raw EPS RX_STEER_RELATED (0x147) frame off the main bus so the carcontroller can re-transmit
@@ -101,14 +98,14 @@ class CarInterface(CarInterfaceBase):
       # ret.steeringTorque is B_RX_DRIVER_TORQUE (set in carstate), same epoch as the rest of ret
       self.recent_grab = MK4_GRAB_HOLD_FRAMES if abs(ret.steeringTorque) > MK4_GRAB_TORQUE else max(0, self.recent_grab - 1)
       hands_on = self.recent_grab > 0
-      not_tracking = abs(ret.steeringAngleDeg - self.last_commanded_angle) > MK4_ANGLE_TRACK_ERR
+      not_tracking = abs(ret.steeringAngleDeg - self.last_desired_angle) > MK4_ANGLE_TRACK_ERR
       self.steer_fault_temporary_counter = (self.steer_fault_temporary_counter + 1) \
                                             if (self.lat_active and not self.isEPSobeying and not hands_on and not_tracking) else 0
+      ret.steerFaultTemporary |= self.steer_fault_temporary_counter > MK4_EPS_FAULT_FRAMES
     else:
       self.steer_fault_temporary_counter = (self.steer_fault_temporary_counter + 1) if (self.lat_active and not self.isEPSobeying) \
                                             else 0
-
-    ret.steerFaultTemporary |= self.steer_fault_temporary_counter > 100
+      ret.steerFaultTemporary |= self.steer_fault_temporary_counter > 100
 
     # Driving personality mirrors the OEM follow-distance dash (MK3 and MK4). The MK4 cluster shows only 3 dashes, like
     # openpilot's 3 personalities, but the camera's CAR_DISTANCE_SELECTION takes 1..4 on the wire (wire->cluster mapping
@@ -117,7 +114,10 @@ class CarInterface(CarInterfaceBase):
     # MK4: the wheel distance buttons move the camera's dash up/down (routes 1d4/1e6, also while engaged), but
     # openpilot only cycles one way on any press, so the cluster dashes and the personality drifted apart (1e8).
     # The camera's own 0x2AB reaches the cluster untouched (MAC), so the dash is the source of truth.
-    append_button_events(ret, self.personality_sync_events())
+    # Only with openpilot longitudinal: selfdrived cycles the personality only then, so on stock ACC the pulses
+    # would never bring the two into sync and would run for the whole drive.
+    if self.CP.openpilotLongitudinalControl:
+      append_button_events(ret, self.personality_sync_events())
     return ret
 
   def personality_sync_events(self) -> list:

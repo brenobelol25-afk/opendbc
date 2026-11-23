@@ -11,10 +11,6 @@ class CanBus(CanBusBase):
     return self.offset
 
   @property
-  def radar(self) -> int:
-    return self.offset + 1
-
-  @property
   def camera(self) -> int:
     return self.offset + 2
 
@@ -46,12 +42,16 @@ def create_steer_command_angle(packer, CAN: CanBus, camera_stock_values, apply_a
   steer_request = float(np.clip(apply_angle, -779.6, 16383 * 0.1 - 779.6))
   new_counter = next_counter(camera_stock_values["COUNTER_1"])
 
+  # Not steering: always the idle pair, never the camera's. The stock camera asserts 0x3f on its own (OEM lane keep)
+  # while openpilot is off; copied here with our measured-wheel angle, the panda blocked every such frame and the EPS
+  # got no 0x12B at all (routes 1d4/1e8/1ec: 79-115 bursts of ~0.2 s per drive, ~700-1000 frames), and while
+  # controls were allowed it told the EPS to hold the current angle.
   if lat_active:
     angle_enable = 0x3F  # EPS executes the angle command
     angle_cfg = 0xE5     # angle-control config paired with 0x3f
   else:
-    angle_enable = int(camera_stock_values.get("EPS_LKAS_ANGLE_ENABLE", 0x1F))
-    angle_cfg = int(camera_stock_values.get("EPS_LKAS_ANGLE_CFG", 0x81))
+    angle_enable = 0x1F
+    angle_cfg = 0x81
 
   values = {
     "BYPASSME_1":             0,
@@ -85,7 +85,7 @@ def create_steer_command(packer, CAN: CanBus, camera_stock_values, steer: float,
     "TORQUE_CMD": steer,
     "TORQUE_REFLECTED": -steer,
     "INVERT_DIRECTION": 1 if (steer > 0 and steer_req) else 0,
-    "COUNTER": (camera_stock_values["COUNTER"] + 1) % 16,
+    "COUNTER": next_counter(camera_stock_values["COUNTER"]),
     "BYPASS_ME": camera_stock_values["BYPASS_ME"],
   }
 

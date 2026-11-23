@@ -28,7 +28,7 @@ MK4_HANDS_ON_TORQUE_MAX = 170  # cap: strong hands-on, still below the driver's 
 MK4_HANDS_ON_ANGLE_GAIN = 8    # extra spoofed torque per deg of |apply_angle| (mimics MK3's dynamic scaling)
 
 # MK4 carcontroller lat_active latch (NOT carstate.steeringPressed — that is the separate shared-code
-# steerOverride event at torque>120). This path drops latActive for STEER_CMD only. Tuned for fully
+# steerOverride event, on above 155 / off below 120). This path drops latActive for STEER_CMD only. Tuned for fully
 # hands-off use. 100 sustained was the "soquinho" cause: the torque sensor reads EPS reaction torque
 # up to ~134 hands-off in light curves (routes 56/57/58: >100 for 8-23% of curve time), so the latch
 # false-tripped ~1x/36s engaged and released the wheel mid-curve for the 1 s hold. 100 Hz replay on
@@ -221,15 +221,29 @@ class CarController(CarControllerBase):
     )
 
   def angle_command(self, target_angle: float, CS, lat_active: bool) -> float:
-    """Angle path: MK4 low-pass, then the VM jerk/accel limits, the MK4 low-speed rate cap and the clamp around the
-    measured wheel. The low-pass state is reconciled with the final command (anti-windup): while the EPS clamp holds
-    the command near the wheel, the filter must not keep integrating the target (Terra X1: a 20 deg target held off
-    at 0 deg pushed 1 -> 4 deg the old way after the target reversed)."""
+    """Angle path: MK4 low-pass, the clamp around the measured wheel, then the VM jerk/accel limits and the MK4
+    low-speed rate cap. The clamp acts on the target, before the rate limits: applied after them, a band change
+    (4 -> 1 deg when A_RX leaves 1) or a fast wheel moved the command further in one frame than the panda allows,
+    the panda blocked it and kept blocking every frame that stayed more than its step from the wheel.
+    The low-pass state is reconciled with the final command (anti-windup): while the clamp holds the command near
+    the wheel, the filter must not keep integrating the target (Terra X1: a 20 deg target held off at 0 deg pushed
+    1 -> 4 deg the old way after the target reversed)."""
     if self.is_mk4:
       # start from the wheel on every engage (bumpless), then low-pass the model's frame-to-frame jitter
       self.angle_lpf = (mk4_angle_lpf(self.angle_lpf, target_angle, float(CS.out.vEgoRaw) * CV.MS_TO_KPH)
                         if lat_active else float(CS.out.steeringAngleDeg))
       target_angle = self.angle_lpf
+    # MK4: stop the command from winding far past the measured wheel during EPS under-execution
+    # (see MK4_ANGLE_ERROR_MAX). When the EPS is not granting angle authority (A_RX != 1), use a
+    # tighter band so we don't keep pushing opposite-signed commands into a non-tracking EPS.
+    # MK3 (torque path) is unaffected.
+    if self.is_mk4 and lat_active:
+      eps_obeying = int(CS.eps_stock_values.get("A_RX_STEER_REQUESTED", 1)) == 1
+      err_max = (CarControllerParams.MK4_ANGLE_ERROR_MAX if eps_obeying
+                 else CarControllerParams.MK4_ANGLE_ERROR_MAX_NOT_OBEYING)
+      target_angle = float(np.clip(target_angle,
+                                   CS.out.steeringAngleDeg - err_max,
+                                   CS.out.steeringAngleDeg + err_max))
     apply_angle = apply_steer_angle_limits_vm(target_angle, self.apply_angle_last,
                                               CS.out.vEgoRaw, CS.out.steeringAngleDeg, lat_active,
                                               CarControllerParams, self.VM)
@@ -245,17 +259,6 @@ class CarController(CarControllerBase):
       apply_angle = float(np.clip(apply_angle,
                                   self.apply_angle_last - max_rate,
                                   self.apply_angle_last + max_rate))
-    # MK4: stop the command from winding far past the measured wheel during EPS under-execution
-    # (see MK4_ANGLE_ERROR_MAX). When the EPS is not granting angle authority (A_RX != 1), use a
-    # tighter band so we don't keep pushing opposite-signed commands into a non-tracking EPS.
-    # MK3 (torque path) is unaffected.
-    if self.CP.carFingerprint == CAR.GWM_HAVAL_H6_MK4 and lat_active:
-      eps_obeying = int(CS.eps_stock_values.get("A_RX_STEER_REQUESTED", 1)) == 1
-      err_max = (CarControllerParams.MK4_ANGLE_ERROR_MAX if eps_obeying
-                 else CarControllerParams.MK4_ANGLE_ERROR_MAX_NOT_OBEYING)
-      apply_angle = float(np.clip(apply_angle,
-                                  CS.out.steeringAngleDeg - err_max,
-                                  CS.out.steeringAngleDeg + err_max))
     if self.is_mk4 and lat_active:
       self.angle_lpf = apply_angle
     return apply_angle

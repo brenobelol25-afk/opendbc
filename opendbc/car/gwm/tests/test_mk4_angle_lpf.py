@@ -59,6 +59,15 @@ class TestMk4AngleCommandAntiWindup(unittest.TestCase):
     self.assertLessEqual(max(out), 1.0 + 1e-6)
     self.assertLess(out[-1], 0.2)
 
+  def test_band_change_moves_no_more_than_a_rate_step(self):
+    # 100 kph, command 3.5 deg ahead of the wheel (inside the 4 deg band); the EPS flips A_RX to 2 and the band drops
+    # to 1 deg. Clamped after the rate limits, the command jumped 2.5 deg in one frame and the panda blocked it.
+    for _ in range(100):
+      self._step(3.5, 0.0, True, kph=100)
+    out = [self.cc.apply_angle_last] + [self._step(3.5, 0.0, False, kph=100) for _ in range(100)]
+    self.assertLess(max(abs(b - a) for a, b in zip(out, out[1:], strict=False)), 0.5)
+    self.assertLessEqual(out[-1], 1.0 + 1e-6)
+
 
 if __name__ == "__main__":
   unittest.main()

@@ -13,6 +13,7 @@
 #define GWM_BLIND_SPOT          0x16FU
 #define GWM_HUD                 0x23DU
 #define GWM_GEAR_STALK          0xC7U // RX, MK4 op-cruise: gentle/further DOWN lever gesture (arms controls)
+#define GWM_GAS_PEDAL           0xB5U // RX, MK4: driver gas pedal (GAS_PEDAL_USER); 0x60 GAS_POSITION stays 0 on MK4
 #define GWM_WHEEL_ACC_BUTTONS   0x254U // TX to CAMERA, MK4: wheel-scroll UP click so the camera set speed follows openpilot
 
 // CAN bus
@@ -23,6 +24,10 @@
 // (GWM_GEAR_STALK) instead of the FURTHER_DOWN-only msg 161 bit47. Set in gwm_init from the safety param.
 static bool gwm_op_cruise = false;
 static bool gear_stalk_down_prev = false;
+// MK4 op-cruise: the brake ends ACC (MADS keeps steering). Latched here so the panda, not only selfdrived, keeps
+// active longitudinal blocked after the pedal is released; only the detent (STALK_FURTHER) re-arms ACC, the one
+// gesture openpilot re-enables ACC on (carstate update_button_enable: setCruise only).
+static bool gwm_long_blocked = false;
 // MK4 steers by angle (FLAG_GWM_ANGLE_CONTROL): STEER_CMD carries a 14-bit angle at bytes 17-18
 // instead of the MK3 10-bit torque at bytes 12-13. Set in gwm_init from the safety param.
 static bool gwm_angle_control = false;
@@ -82,9 +87,13 @@ static uint32_t gwm_compute_checksum(const CANPacket_t *msg) {
 
 static void gwm_rx_hook(const CANPacket_t *msg) {
   if (msg->bus == GWM_MAIN_BUS) {
-    // GAS_POSITION
-    if (msg->addr == GWM_GAS) {
+    // GAS_POSITION (MK3). MK4 never fills it (routes 1d4/1e8/1ec: always 0); its pedal is GAS_PEDAL_USER on 0xB5
+    // byte 30, the signal carstate uses (100 Hz, matches carState.gasPressed frame for frame).
+    if (!gwm_op_cruise && (msg->addr == GWM_GAS)) {
       gas_pressed = msg->data[9] > 0U;
+    }
+    if (gwm_op_cruise && (msg->addr == GWM_GAS_PEDAL)) {
+      gas_pressed = msg->data[30] > 0U;
     }
 
     if (msg->addr == GWM_SPEED) {
@@ -99,6 +108,9 @@ static void gwm_rx_hook(const CANPacket_t *msg) {
 
     if (msg->addr == GWM_BRAKE) {
       brake_pressed = GET_BIT(msg, 11U);
+      if (brake_pressed) {
+        gwm_long_blocked = true;
+      }
     }
 
     if (msg->addr == GWM_RX_STEER_RELATED) {
@@ -132,8 +144,8 @@ static void gwm_rx_hook(const CANPacket_t *msg) {
       }
       // Cancel (UP / lateral button) always disarms. Brake disarms stock/MK3 cruise only.
       // MK4 OP_CRUISE: generic_rx_checks also skips brake (disengage_on_brake=false) so
-      // controls_allowed survives the pedal. gwm_tx_hook still rejects active long while
-      // brake_pressed. If selfdrived dies: heartbeat timeout; UP still disarms.
+      // controls_allowed survives the pedal. gwm_tx_hook rejects active long from the brake until the
+      // next detent (gwm_long_blocked). If selfdrived dies: heartbeat timeout; UP still disarms.
       bool cancel_button = GET_BIT(msg, 46U);
       if (cancel_button || (!gwm_op_cruise && brake_pressed)) {
         acc_main_on = false;
@@ -143,9 +155,9 @@ static void gwm_rx_hook(const CANPacket_t *msg) {
     }
 
     // MK4 op-cruise: enter controls on the rising edge of the gentle-or-further DOWN stalk gesture.
-    // Cancel still disarms via GWM_ADAS_ACTIVATION above; brake does not.
+    // Cancel disarms via GWM_ADAS_ACTIVATION above (UP detent) and STALK_UP here (any UP); brake does not.
     if (gwm_op_cruise && (msg->addr == GWM_GEAR_STALK)) {
-      // Cancel is the only thing that clears acc_main_on on this path, but controls_allowed can also
+      // Stalk UP is the only thing that clears acc_main_on on this path, but controls_allowed can also
       // drop without it: heartbeat-engaged mismatch (openpilot declined the gesture, e.g. wrong gear
       // or standstill), an rx check failure, or relay malfunction. acc_main_on would stay latched
       // true, and pcm_cruise_check() only arms on a rising edge -- so every later stalk press would
@@ -154,9 +166,18 @@ static void gwm_rx_hook(const CANPacket_t *msg) {
       if (!controls_allowed) {
         acc_main_on = false;
       }
+      // Any stalk UP turns everything off, as in carstate (mk4_stalk_cancel): a light tap sets only STALK_UP, the
+      // 0xA1 cancel bit needs the UP detent (route 1b9).
+      if (GET_BIT(msg, 13U)) {
+        acc_main_on = false;
+      }
       bool stalk_down = GET_BIT(msg, 14U);
       if (stalk_down && !gear_stalk_down_prev) {
         acc_main_on = true;
+      }
+      // the detent re-arms ACC; a brake held through it blocks it again on the next BRAKE2 frame (lat-only)
+      if (GET_BIT(msg, 12U)) {
+        gwm_long_blocked = false;
       }
       pcm_cruise_check(acc_main_on);
       gear_stalk_down_prev = stalk_down;
@@ -225,7 +246,8 @@ static bool gwm_tx_hook(const CANPacket_t *msg) {
       // brake_pressed goes high, while CC.longActive only drops after the selfdrived->controlsd
       // round trip, so in-flight active frames (gas mode sends BRAKE_CMD=-41, i.e. brake_raw=41)
       // are still on the wire. Benign, not a fault.
-      if (gwm_op_cruise && brake_pressed) {
+      // gwm_long_blocked extends this past the release, until the next detent (see its declaration).
+      if (gwm_op_cruise && (brake_pressed || gwm_long_blocked)) {
         violation |= (gas_raw != GWM_LONG_LIMITS.inactive_gas);
         violation |= (brake_raw != 0);
       } else {
@@ -278,8 +300,8 @@ static safety_config gwm_init(uint16_t param) {
   // mode is shared. Counters on GAS/BRAKE2/RX_STEER_RELATED ignored: logs show a systematic ~1/15 counter
   // irregularity. GAS and RX_STEER_RELATED carry a block-B checksum (see gwm_compute_checksum).
   #define GWM_COMMON_RX_CHECKS                                                                                                                             \
-    {.msg = {{GWM_ADAS_ACTIVATION, GWM_MAIN_BUS, 8, 100U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  /* cruise state, angle */     \
-    {.msg = {{GWM_SPEED, GWM_MAIN_BUS, 64, 50U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  /* speed */                             \
+    {.msg = {{GWM_ADAS_ACTIVATION, GWM_MAIN_BUS, 8, 100U, .max_counter = 14U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  /* cruise state, angle */     \
+    {.msg = {{GWM_SPEED, GWM_MAIN_BUS, 64, 50U, .max_counter = 14U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  /* speed */                             \
     {.msg = {{GWM_GAS, GWM_MAIN_BUS, 64, 50U, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},  /* gas pedal */                       \
     {.msg = {{GWM_BRAKE, GWM_MAIN_BUS, 64, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},  /* brake2 */ \
     {.msg = {{GWM_RX_STEER_RELATED, GWM_MAIN_BUS, 64, 50U, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},  /* eps feedback */       \
@@ -299,26 +321,26 @@ static safety_config gwm_init(uint16_t param) {
   static RxCheck gwm_op_cruise_rx_checks[] = {
     GWM_COMMON_RX_CHECKS
     {.msg = {{GWM_GEAR_STALK, GWM_MAIN_BUS, 8, 20U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}}, // MK4: gentle-DOWN engage gesture
+    {.msg = {{GWM_GAS_PEDAL, GWM_MAIN_BUS, 64, 100U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}}, // MK4: driver gas pedal
   };
 
   gen_crc_lookup_table_8(0x1D, gwm_crc8_lut_1d);
 
+  // OP_CRUISE and ANGLE_CONTROL describe the car (MK4), not an experimental feature: read them in release builds too,
+  // or a release panda would run MK3 torque safety on the MK4 angle command. Only alpha longitudinal stays debug-only.
+  const uint16_t FLAG_GWM_OP_CRUISE = 2;
+  const uint16_t FLAG_GWM_ANGLE_CONTROL = 4;
   bool gwm_longitudinal = false;
-  gwm_op_cruise = false;
   gear_stalk_down_prev = false;
-  gwm_angle_control = false;
-#ifdef ALLOW_DEBUG
-  const int FLAG_GWM_LONG_CONTROL = 1;
-  const int FLAG_GWM_OP_CRUISE = 2;
-  const int FLAG_GWM_ANGLE_CONTROL = 4;
-  gwm_longitudinal = GET_FLAG(param, FLAG_GWM_LONG_CONTROL);
+  gwm_long_blocked = false;
   gwm_op_cruise = GET_FLAG(param, FLAG_GWM_OP_CRUISE);
   gwm_angle_control = GET_FLAG(param, FLAG_GWM_ANGLE_CONTROL);
   if (gwm_op_cruise) {
     disengage_on_brake = false;
   }
-#else
-  SAFETY_UNUSED(param);
+#ifdef ALLOW_DEBUG
+  const int FLAG_GWM_LONG_CONTROL = 1;
+  gwm_longitudinal = GET_FLAG(param, FLAG_GWM_LONG_CONTROL);
 #endif
 
   // FIXME: cppcheck thinks that gwm_longitudinal is always false. This is not true

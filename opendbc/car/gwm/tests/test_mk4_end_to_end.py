@@ -1,0 +1,102 @@
+"""MK4 end to end: the real CarInterface.update / apply with capnp structs and packed CAN frames.
+
+Most GWM tests drive one helper on an object built with __new__. The stalk-UP cancel was lost on the road (route 1ec
+74:25, controlsMismatch alarm) by a capnp aliasing bug in the interface wiring that every one of those tests passed;
+these go through the same path card.py does.
+"""
+import unittest
+
+from collections import Counter
+
+from opendbc.can.dbc import SignalType
+from opendbc.can.packer import CANPacker
+from opendbc.car import gen_empty_fingerprint, structs
+from opendbc.car.gwm.interface import CarInterface, MK4_EPS_FAULT_FRAMES
+from opendbc.car.gwm.values import CAR
+
+BT = structs.CarState.ButtonEvent.Type
+DBC = 'gwm_haval_h6_mk4_generated'
+
+
+class TestMk4EndToEnd(unittest.TestCase):
+  def _ci(self, alpha_long=True):
+    CP = CarInterface.get_params(CAR.GWM_HAVAL_H6_MK4, gen_empty_fingerprint(), [], alpha_long, False, False)
+    self.CI = CarInterface(CP)
+    self.packer = CANPacker(DBC)
+    self.t = 0
+    self.counters: Counter = Counter()
+    self._update()  # carstate's first read subscribes the parsers to each message; frames before that are dropped
+    return self.CI
+
+  def setUp(self):
+    self._ci()
+
+  def _update(self, *msgs):
+    """One card step: msgs are (name, bus, values) frames, all drained in this step. COUNTER signals count up per
+    message, as on the car (the parser drops a frame whose counter does not follow)."""
+    self.t += 10_000_000
+    frames = []
+    for name, bus, values in msgs:
+      values = dict(values)
+      for sig in self.packer.dbc.name_to_msg[name].sigs.values():
+        if sig.type == SignalType.COUNTER:
+          values[sig.name] = self.counters[(name, bus)] % 16
+      self.counters[(name, bus)] += 1
+      frames.append(self.packer.make_can_msg(name, bus, values))
+    return self.CI.update([(self.t, frames)])
+
+  def _apply(self, lat_active=False, angle=0.0):
+    CC = structs.CarControl.new_message()
+    CC.enabled = lat_active
+    CC.latActive = lat_active
+    CC.actuators.steeringAngleDeg = angle
+    return self.CI.apply(CC.as_reader(), self.t)[1]  # card hands the carcontroller a reader (sm['carControl'])
+
+  @staticmethod
+  def _events(ret):
+    return [(b.type, b.pressed) for b in ret.buttonEvents]
+
+  def test_light_stalk_up_is_a_cancel_next_to_a_personality_pulse(self):
+    # the dash (3) differs from the personality (1), so this same step also appends a gap-adjust pulse
+    self.CI.current_personality = 1
+    ret = self._update(("GEAR_STALK", 0, {"STALK_UP": 1}), ("ACC", 2, {"CAR_DISTANCE_SELECTION": 3}))
+    self.assertIn((BT.cancel, True), self._events(ret))
+    self.assertIn((BT.gapAdjustCruise, True), self._events(ret))
+
+  def test_stalk_up_is_not_lost_when_two_frames_arrive_in_one_step(self):
+    ret = self._update(("GEAR_STALK", 0, {"STALK_UP": 1}), ("GEAR_STALK", 0, {"STALK_UP": 0}))
+    self.assertIn((BT.cancel, True), self._events(ret))
+
+  def test_no_personality_pulses_without_openpilot_long(self):
+    self._ci(alpha_long=False)
+    self.CI.current_personality = 1
+    for _ in range(100):
+      ret = self._update(("ACC", 2, {"CAR_DISTANCE_SELECTION": 3}))
+      self.assertNotIn(BT.gapAdjustCruise, [t for t, _ in self._events(ret)])
+
+  def test_idle_steer_pair_even_when_the_camera_asserts_0x3f(self):
+    # routes 1d4/1e8/1ec: the camera's own 0x3f, copied with our angle, was blocked by the panda (~700-1000/drive)
+    self._update(("STEER_CMD", 2, {"EPS_LKAS_ANGLE_ENABLE": 0x3F, "EPS_LKAS_ANGLE_CFG": 0xE5}))
+    steer = [dat for addr, dat, bus in self._apply(lat_active=False) if addr == 0x12B and bus == 0]
+    self.assertEqual(len(steer), 1)
+    self.assertEqual((steer[0][21], steer[0][22]), (0x1F, 0x81))
+
+  def _eps_not_obeying(self, frames, desired):
+    ret = None
+    for _ in range(frames):
+      ret = self._update(("RX_STEER_RELATED", 0, {"A_RX_STEER_REQUESTED": 2}))
+      self._apply(lat_active=True, angle=desired)
+    return ret
+
+  def test_eps_not_obeying_hands_off_raises_a_fault(self):
+    # wheel at 0, plan at 10 deg, EPS refusing, no driver torque: the steering stopped and nothing said so
+    self.assertFalse(self._eps_not_obeying(MK4_EPS_FAULT_FRAMES, 10.0).steerFaultTemporary)
+    self.assertTrue(self._eps_not_obeying(5, 10.0).steerFaultTemporary)
+
+  def test_eps_not_obeying_on_the_plan_is_not_a_fault(self):
+    # the spurious highway A_RX=2 (route 103): the wheel stays on the plan
+    self.assertFalse(self._eps_not_obeying(MK4_EPS_FAULT_FRAMES * 3, 0.5).steerFaultTemporary)
+
+
+if __name__ == "__main__":
+  unittest.main()

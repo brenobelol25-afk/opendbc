@@ -20,9 +20,9 @@ Community port work for **GWM (Great Wall)** vehicles, with focus on the **2026 
 | Fingerprint / car ID | **Working** | Force fingerprint + CAN fingerprints; FW optional |
 | Lateral (angle) | **Working** | `SteerControlType.angle`, panda `ANGLE_CONTROL` |
 | Longitudinal (alpha) | **Working** | `openpilotLongitudinalControl`, `pcmCruise=False` (OP_CRUISE) |
-| Engage | **Working** | Gear stalk **DOWN** (gentle), gated on gear D + motion |
+| Engage | **Working** | Gear stalk DOWN, gated on gear D + motion: gentle = steering only, to the detent = steering + ACC |
 | Set-speed (OP) | **Working** | Wheel scroll ±5 km/h (synthetic long-press) |
-| Set-speed on OEM cluster | **In progress** | Re-TX ACC `0x2AB` with latched set + `CRUISE_STATE` activated |
+| Set-speed on OEM cluster | **In progress** | Camera `0x2AB` passed through untouched (MAC); UP clicks on `0x254` make the camera follow a gas-pedal raise |
 | Regen on brake (PHEV) | **Working** | Light hysteresis on regen enable bits only |
 | Safety tests | **Passing** | GWM suite (52 passed, 4 skipped last full run) |
 
@@ -33,12 +33,13 @@ Community port work for **GWM (Great Wall)** vehicles, with focus on the **2026 
 ## Architecture (MK4)
 
 ```
-Engage:     GEAR_STALK STALK_DOWN → main_on / cruise available + panda OP_CRUISE arm
-Lateral:    STEER_CMD angle (14-bit) @ main; EPS keepalive 0x147 @ camera
-Long:       ACC_CMD (0x143) gas/brake + BRAKE_GAS_STATE for PHEV regen
-Cluster:    re-TX ACC (0x2AB) @ main with ACC_SPEED_SELECTION + CRUISE activated
+Engage:     GEAR_STALK STALK_DOWN (gentle = lat, + STALK_FURTHER = lat + ACC) → panda OP_CRUISE arm
+Off:        any stalk UP (0xA1 cancel at the detent, GEAR_STALK STALK_UP for a light tap), in carstate and panda
+Lateral:    STEER_CMD angle (14-bit) @ main; idle pair 0x1F/0x81 whenever not steering; EPS keepalive 0x147 @ camera
+Long:       ACC_CMD (0x143) gas/brake + BRAKE_GAS_STATE for PHEV regen; brake ends ACC until the next detent
+Cluster:    camera ACC (0x2AB) re-TXed untouched while engaged (MAC); set-speed UP clicks (0x254) after a gas raise
 HUD lat:    LATERAL_STATE (0x23D) LKAS when latActive
-Distance:   wheel follow buttons → gapAdjustCruise → openpilot personality (not OEM bars)
+Distance:   wheel follow buttons move the camera's dash; the personality follows the dash (needs OP long)
 ```
 
 | Flag | Meaning |
@@ -58,7 +59,7 @@ Distance:   wheel follow buttons → gapAdjustCruise → openpilot personality (
 - `steerTempUnavailable` gated on real wheel divergence + EPS not obeying (not raw EPS fault bit).
 - `MK4_ANGLE_ERROR_MAX` / not-obeying clip to reduce command windup vs EPS lag.
 - Hands-on keepalive (spoofed torque on 0x147 → camera) to avoid OEM hands-off limp.
-- Debounced lateral override (`OVERRIDE_TORQUE` 100 / instant 150) separate from shared `steeringPressed`.
+- Debounced lateral override (`OVERRIDE_TORQUE` 130 / instant 170) separate from shared `steeringPressed`.
 - MK4 `steeringPressed` **hysteresis** ON **155** / OFF **120** (was 140/100) — hands-off EPS peaks still hit ~140 in curves (routes 70/72/73).
 - MK4 `cruiseState.available` = in **Drive** and not acc-faulted (not only after stalk). Brake no longer clears main_on (cancel only) — cuts wrongCarMode flood.
 
@@ -71,6 +72,10 @@ Distance:   wheel follow buttons → gapAdjustCruise → openpilot personality (
 - Removed dead `regen_level` / unused `REGEN_CONFIG` read.
 
 ### OEM cluster set-speed / Vmax + ICC icons
+> **Superseded (2026-11):** every 0x2AB ends in a freshness counter + MAC we cannot recompute, so while engaged the
+> camera frame is now re-TXed untouched (`MK4_CLUSTER_PASSTHROUGH`) and the edits below no longer run then; the
+> cluster shows the camera's own set speed and dashes. Kept for history and for a possible A/B.
+
 - Re-TX camera ACC **0x2AB** @ **10 Hz** (match OEM rate) with:
   - `ACC_SPEED_SELECTION` = openpilot set-speed (latched while engaged).
   - While OP enabled, force **stock activated chrome** on the frame (not only the state nibble):
@@ -247,12 +252,12 @@ heavily tested pattern — our *implementation* is a much thinner brand-local re
 
 | # | Divergence | Reference | Ours | Priority |
 |---|------------|-----------|------|----------|
-| 14 | No separate panda-side lateral arming | `controls_allowed_lateral` is its own global with its own heartbeat (`heartbeat_engaged_mads`, 3-mismatch timeout) and its own disengage-reason bitmask | One `controls_allowed` for both axes; brake made non-disarming via `disengage_on_brake = false`, with `gwm_tx_hook` rejecting active long while `brake_pressed` | Medium — same observable behaviour, but the long block is a per-message check instead of a property of the arming state |
+| 14 | No separate panda-side lateral arming | `controls_allowed_lateral` is its own global with its own heartbeat (`heartbeat_engaged_mads`, 3-mismatch timeout) and its own disengage-reason bitmask | One `controls_allowed` for both axes; brake made non-disarming via `disengage_on_brake = false`, with `gwm_tx_hook` rejecting active long from a brake until the next detent (`gwm_long_blocked`, 2026-11) | Medium — same observable behaviour, but the long block is a per-message check instead of a property of the arming state |
 | 15 | Lateral controls-mismatch threshold | `ModularAssistiveDrivingSystem.data_sample()` counts `not ps.controlsAllowedLateral` while active and raises `controlsMismatchLateral` after 200 samples (2 s) | **DONE.** `H6Mads.data_sample()` counts frames where no non-silent panda allows controls while MADS is engaged and trips at 50 (0.5 s), feeding the existing `EventName.controlsMismatch`. Correction to the first draft of this row: selfdrived was never blind to this — it already raises `controlsMismatch` at `mismatch_counter >= 200`. §5 was silent because the engage lasted 1.4 s (140 frames), not because the check was missing. MADS-lite arms the panda off a gesture the panda edge-detects itself, so the layers can disagree from frame one and 2 s is too slow; 0.5 s clears the 10 Hz `pandaStates` socket skew with margin | done |
 | 16 | No `ALTERNATIVE_EXPERIENCE` flag; brake mode hardcoded | `ALT_EXP_ENABLE_MADS` (1024) + `MADS_DISENGAGE_LATERAL_ON_BRAKE` (2048) / `MADS_PAUSE_LATERAL_ON_BRAKE` (4096); three driver-selectable modes | `CP.brand == 'gwm' and not CP.pcmCruise`, fixed at REMAIN_ACTIVE | Low — same as item 11, but note the flag route is the portable one |
 | 17 | Latched `acc_main_on` vs explicit edge tracking | Never latches a "main on" bool: `BinaryStateTracking` records rising/falling edges of acc_main / MADS button / `op_controls_allowed`, re-requests on a rising edge, and `mads_exit_controls()` always clears the pending request. It even enumerates `MADS_DISENGAGE_REASON_HEARTBEAT_ENGAGED_MISMATCH` — our exact bug | latch + `pcm_cruise_check()` rising edge, now with the stale latch dropped while controls are off | Medium — the fix closes the hole; adopting the edge-tracking shape would make it structural |
 | 18 | No MADS state in cereal | Dedicated `custom.ModularAssistiveDrivingSystem` struct and its own state machine with a real `State.paused` | reuses upstream `State.overriding` + `ET.OVERRIDE_LONGITUDINAL` | Low — the reuse is the right call for a "lite" port, but it is why MADS state is invisible in logs (cf. item 8) |
-| 19 | Test coverage | ~35 shared cases in `opendbc/safety/tests/mads_common.py`, run against all 7 brands | 11 cases in `TestGwmOpCruiseSafety` | Medium — the reference suite's brake-pressed-engage, heartbeat-threshold and lateral/longitudinal-split cases have no analogue here |
+| 19 | Test coverage | ~35 shared cases in `opendbc/safety/tests/mads_common.py`, run against all 7 brands | 9 cases in `TestGwmOpCruiseSafety`, plus the brake-latch / MK4-gas cases in `TestGwmMk4AngleSafety` | Medium — the reference suite's brake-pressed-engage, heartbeat-threshold and lateral/longitudinal-split cases have no analogue here |
 
 ---
 
@@ -260,8 +265,10 @@ heavily tested pattern — our *implementation* is a much thinner brand-local re
 
 | Action | Control |
 |--------|---------|
-| Engage | Gear stalk **DOWN** (in D, moving) |
-| Cancel | Cancel / brake (clears available) |
+| Engage steering | Gear stalk **DOWN**, gentle (in D, moving) |
+| Engage steering + ACC | Gear stalk **DOWN** to the detent (in D, moving, foot off the brake) |
+| Off | Gear stalk **UP** (any) |
+| Brake | Ends ACC, keeps steering; the detent brings ACC back |
 | Set-speed ± | Wheel scroll (±5 km/h) |
 | Personality / follow style | Distance buttons → **relaxed / standard / aggressive** |
 | Gas pedal | Longitudinal override (OEM may still announce) |

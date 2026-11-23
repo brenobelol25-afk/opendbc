@@ -223,6 +223,13 @@ class TestGwmOpCruiseSafety(unittest.TestCase):
     self._rx(self._stalk_msg(enable=0, cancel=0))
     self.assertTrue(self.safety.get_controls_allowed())
 
+  def test_light_up_tap_disarms(self):
+    # route 1b9: a light UP sets only GEAR_STALK.STALK_UP (no 0xA1 cancel); openpilot turns off on it, so must the panda
+    self._rx(self._gear_stalk_msg(True))
+    self.assertTrue(self.safety.get_controls_allowed())
+    self._rx(self.packer.make_can_msg_safety("GEAR_STALK", 0, {"STALK_DOWN": 0, "STALK_UP": 1}))
+    self.assertFalse(self.safety.get_controls_allowed())
+
   def test_no_engage_without_rising_edge(self):
     # a held STALK_DOWN (no rest in between) must not re-arm after a cancel
     self._rx(self._gear_stalk_msg(True))
@@ -395,6 +402,47 @@ class TestGwmMk4AngleSafety(common.AngleSteeringSafetyTest):
     self.assertTrue(self._tx(self._acc_cmd_msg(0, 0)))
     self.assertFalse(self._tx(self._acc_cmd_msg(100, 0)))
     self.assertFalse(self._tx(self._acc_cmd_msg(0, 10)))
+
+  def _brake(self, pressed):
+    self._rx(self.packer.make_can_msg_safety("BRAKE2", 0, {"PEDAL_BRAKE_PRESSED": int(pressed)}))
+
+  def _detent(self):
+    self._rx(self.packer.make_can_msg_safety("GEAR_STALK", 0, {"STALK_DOWN": 1, "STALK_FURTHER": 1}))
+
+  def test_active_long_blocked_after_brake_until_detent(self):
+    # MADS: the brake ends ACC and keeps steering; only the detent brings ACC back, so the panda must not accept
+    # active longitudinal again just because the pedal came up
+    self._brake(True)
+    self._brake(False)
+    self.assertTrue(self.safety.get_controls_allowed())
+    self.assertTrue(self._tx(self._acc_cmd_msg(0, 0)))
+    self.assertFalse(self._tx(self._acc_cmd_msg(100, 0)))
+    self.assertFalse(self._tx(self._acc_cmd_msg(0, 10)))
+    self._detent()
+    self.assertTrue(self._tx(self._acc_cmd_msg(100, 0)))
+    self.assertTrue(self._tx(self._acc_cmd_msg(0, 10)))
+
+  def test_brake_held_through_detent_stays_blocked(self):
+    # selfdrived: a detent with the brake down engages steering only (H6Mads.update), until the next detent
+    self._brake(True)
+    self._detent()
+    self._brake(True)
+    self._brake(False)
+    self.assertFalse(self._tx(self._acc_cmd_msg(100, 0)))
+    self._detent()
+    self.assertTrue(self._tx(self._acc_cmd_msg(100, 0)))
+
+  def test_active_long_blocked_while_mk4_gas(self):
+    # MK4's pedal is GAS_PEDAL_USER (0xB5); 0x60 GAS_POSITION stays 0 on this car
+    self.assertTrue(self._tx(self._acc_cmd_msg(100, 0)))
+    for _ in range(2):
+      self._rx(self.packer.make_can_msg_safety("GAS_PEDAL", 0, {"GAS_PEDAL_USER": 10}))
+    self.assertTrue(self.safety.get_controls_allowed())
+    self.assertTrue(self._tx(self._acc_cmd_msg(0, 0)))
+    self.assertFalse(self._tx(self._acc_cmd_msg(100, 0)))
+    for _ in range(2):
+      self._rx(self.packer.make_can_msg_safety("GAS_PEDAL", 0, {"GAS_PEDAL_USER": 0}))
+    self.assertTrue(self._tx(self._acc_cmd_msg(100, 0)))
 
 
 class TestGwmMk4TxSafety(common.SafetyTest):

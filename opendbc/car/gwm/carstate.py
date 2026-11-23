@@ -7,7 +7,6 @@ from opendbc.car.gwm.mk4_stalk import mk4_stalk_cancel, update_mk4_down_gestures
 import copy
 
 GearShifter = structs.CarState.GearShifter
-TransmissionType = structs.CarParams.TransmissionType
 ButtonType = structs.CarState.ButtonEvent.Type
 
 # MK4 wheel scroll is a momentary ~50 ms click (WHEEL_ACC_BUTTONS byte2, decoded from route 00000101), so the
@@ -23,11 +22,11 @@ MK4_SCROLL_HOLD = MK4_CRUISE_LONG_PRESS + 4  # 54
 
 # MK4 steeringPressed hysteresis (shared EventName.steerOverride / "take control"):
 # route 00000016: eng+lat p90 |tq|~90, real grabs 122–257. Flat threshold 120 chattered at the
-# edge and flooded logs/UI when a hand rested near the limit. Enter pressed above 140; leave
-# below 100 (matches carcontroller OVERRIDE_TORQUE release band).
+# edge and flooded logs/UI when a hand rested near the limit. Enter pressed above 155; leave below 120.
 # Hands-off EPS reaction still reaches p99≈127–129 / max≈140 in curves (routes 70/72/73).
-# ON must sit above that band so EventName.steerOverride does not soft-disable mid-curve;
-# aligns with carcontroller OVERRIDE_TORQUE=130 (lat cmd) — pressed alert is the noisier path.
+# ON must sit above that band so EventName.steerOverride does not soft-disable mid-curve.
+# Related driver-torque thresholds, each for its own job: carcontroller OVERRIDE_TORQUE 130 / instant 170
+# (hand the wheel back), interface MK4_GRAB_TORQUE 80 (no EPS fault while the driver is steering).
 MK4_STEER_PRESSED_ON = 155
 MK4_STEER_PRESSED_OFF = 120
 
@@ -180,12 +179,12 @@ class CarState(CarStateBase):
 
     cancel = bool(cp.vl["STEER_AND_AP_STALK"]["AP_CANCEL_COMMAND"])
     if self.CP.carFingerprint == CAR.GWM_HAVAL_H6_MK4:
-      cancel = mk4_stalk_cancel(cancel, bool(cp.vl["GEAR_STALK"]["STALK_UP"]))
-      # Only stalk/button cancel drops main_on. Brake already cancels *enabled* via selfdrived
-      # pedalPressed; clearing available on every brake flooded wrongCarMode for most of route
-      # 00000016 (~11k events) and forced a re-arm before re-engage.
-      if cancel:
-        self.main_on = False
+      # Every frame of this cycle, not only the last: a light UP lives only on 20 Hz 0xC7, and a card step that
+      # drains two frames must not lose the one carrying it (off is UP only).
+      stalk_up = bool(cp.vl["GEAR_STALK"]["STALK_UP"]) or any(cp.vl_all["GEAR_STALK"]["STALK_UP"])
+      cancel = mk4_stalk_cancel(cancel or any(cp.vl_all["STEER_AND_AP_STALK"]["AP_CANCEL_COMMAND"]), stalk_up)
+      # MK4 does not use main_on (cruiseState.available follows the gear below); brake already ends ACC in
+      # selfdrived (MADS) without clearing available, which flooded wrongCarMode on route 00000016.
     elif cancel or ret.brakePressed:
       self.main_on = False
 
@@ -206,8 +205,6 @@ class CarState(CarStateBase):
         prev_enable_gesture=self.prev_enable_gesture, engage_latch=self.engage_latch,
         gesture_fired=self.gesture_fired, prev_engage=self.prev_engage,
       )
-      if engage or lkas:
-        self.main_on = True
 
       # Wheel scroll = set-speed +/-. Each momentary click is stretched into a synthetic long-press so
       # VCruiseHelper steps +/-5 km/h (see MK4_SCROLL_HOLD); a click while still held adds another cycle so
@@ -241,7 +238,7 @@ class CarState(CarStateBase):
 
       # Available whenever in Drive and ACC not faulted — not only after stalk arm. Coupling available
       # to main_on made wrongCarMode fire for entire segments until the next engage (route 00000016:
-      # ~11k wrongCarMode). Stalk still required for enable; cancel still drops main_on.
+      # ~11k wrongCarMode). The stalk is still required for enable.
       ret.cruiseState.available = bool(drive_mode == 1) and not ret.accFaulted
       # pcmCruise=False: selfdrived owns cruiseState.enabled — don't set it here.
     else:
@@ -268,6 +265,5 @@ class CarState(CarStateBase):
   def get_can_parsers(CP):
     return {
       Bus.main: CANParser(DBC[CP.carFingerprint][Bus.pt], [], 0),
-      Bus.adas: CANParser(DBC[CP.carFingerprint][Bus.pt], [], 1),
       Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], [], 2),
     }
