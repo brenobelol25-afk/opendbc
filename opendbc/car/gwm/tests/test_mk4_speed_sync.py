@@ -159,6 +159,26 @@ class TestMk4SpeedSync(unittest.TestCase):
       self._run(85, 500, **kw)
       self.assertEqual(self.clicks, 0, kw)
 
+  def test_wheel_down_during_a_sync_keeps_syncing(self):
+    # Neon S1: the camera drops 5 first, openpilot 0.5 s later; that lower target is no rise, but the camera is still behind
+    self._synced(60)
+    self._gas(60)
+    self._run(100, MK4_SPEED_SYNC_GAP_FRAMES * 3)
+    self.cam -= 5
+    self._run(100, 50)
+    self._run(95, 3000)
+    self.assertEqual(self.cam, 95)
+
+  def test_gas_tap_during_a_sync_keeps_syncing(self):
+    # Neon S1: longActive comes back a frame or two after the pedal; those frames must not drop the sync
+    self._synced(60)
+    self._gas(60)
+    self._run(100, MK4_SPEED_SYNC_GAP_FRAMES * 3)
+    self._run(100, 50, gas=True, long_active=False, state=GAS_OVERRIDE)
+    self._run(100, 2, long_active=False)
+    self._run(100, 3000)
+    self.assertEqual(self.cam, 100)
+
   def test_clicks_are_spaced(self):
     self._synced(30)
     self._gas(30)

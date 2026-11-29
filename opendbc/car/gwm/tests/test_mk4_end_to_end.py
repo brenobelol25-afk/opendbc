@@ -82,26 +82,43 @@ class TestMk4EndToEnd(unittest.TestCase):
     self.assertEqual(len(steer), 1)
     self.assertEqual((steer[0][21], steer[0][22]), (0x1F, 0x81))
 
-  def _scroll_down_held(self, pattern):
-    """Frames the synthetic decelCruise press is held for a raw AP_DECREASE_SPEED_COMMAND pattern (one value per
-    10 ms step). One click holds MK4_SCROLL_HOLD frames (one 5 km/h step); each extra click adds a long-press cycle."""
+  SCROLL = {BT.accelCruise: "AP_INCREASE_SPEED_COMMAND", BT.decelCruise: "AP_DECREASE_SPEED_COMMAND"}
+
+  def _scroll_held(self, button, pattern):
+    """Frames the synthetic press is held for a raw wheel pattern: one entry per 10 ms step, an int (one frame) or a
+    list (frames drained together). One click holds MK4_SCROLL_HOLD frames (one 5 km/h step); each extra click adds a
+    long-press cycle."""
     held, pressed = 0, False
     for raw in pattern + [0] * 200:
-      ret = self._update(("WHEEL_ACC_BUTTONS", 0, {"AP_DECREASE_SPEED_COMMAND": raw}))
+      frames = raw if isinstance(raw, list) else [raw]
+      ret = self._update(*[("WHEEL_ACC_BUTTONS", 0, {self.SCROLL[button]: r}) for r in frames])
       for b in ret.buttonEvents:
-        if b.type == BT.decelCruise:
+        if b.type == button:
           pressed = b.pressed
       held += pressed
     return held
 
   def test_scroll_pulses_49_ms_apart_are_one_click(self):
     # route 1f9 188 s: the camera stepped once (55->50) for two pulses 49 ms apart, openpilot twice (55->45)
-    one = self._scroll_down_held([1] * 5)
-    self.assertEqual(self._scroll_down_held([1] * 5 + [0] * 5 + [1] * 5), one)
+    for button in self.SCROLL:
+      one = self._scroll_held(button, [1] * 5)
+      self.assertEqual(self._scroll_held(button, [1] * 5 + [0] * 5 + [1] * 5), one, button)
 
   def test_scroll_pulses_455_ms_apart_are_two_clicks(self):
-    one = self._scroll_down_held([1] * 5)
-    self.assertEqual(self._scroll_down_held([1] * 5 + [0] * 45 + [1] * 5), one + MK4_CRUISE_LONG_PRESS)
+    for button in self.SCROLL:
+      one = self._scroll_held(button, [1] * 5)
+      self.assertEqual(self._scroll_held(button, [1] * 5 + [0] * 45 + [1] * 5), one + MK4_CRUISE_LONG_PRESS, button)
+
+  def test_click_drained_with_its_release_in_one_step_counts(self):
+    # Neon S4: a click is one 0x254 frame; [1, 0] in one card step read 0 from vl
+    for button in self.SCROLL:
+      self.assertEqual(self._scroll_held(button, [[1, 0]]), self._scroll_held(button, [1]), button)
+
+  def test_click_on_the_frame_the_hold_runs_out_adds_one_step(self):
+    # Neon S5: it reloaded a fresh hold on top of the running press, +4 frames per click until one click made two steps
+    for button in self.SCROLL:
+      one = self._scroll_held(button, [1])
+      self.assertEqual(self._scroll_held(button, [1] + [0] * (one - 1) + [1]), one + MK4_CRUISE_LONG_PRESS, button)
 
   def _eps_not_obeying(self, frames, desired, enabled=True):
     """controlsd's loop: latActive drops while carState reports the fault (controlsd.py CC.latActive)."""

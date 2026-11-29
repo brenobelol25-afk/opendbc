@@ -192,7 +192,7 @@ class CarController(CarControllerBase):
       set_kph = self.acc_cluster_set_kph
       if set_kph is None and v_ego > 0.5:
         # First-engage race before VCruiseHelper init: show vEgo floor 20 like cruise.py
-        set_kph = float(np.clip(v_ego * CV.MS_TO_KPH, 20.0, 145.0))
+        set_kph = float(np.clip(v_ego * CV.MS_TO_KPH, 30.0, 145.0))  # the camera's floor
         self.acc_cluster_set_kph = set_kph
       # Follow dashes: map personality 1..3 -> OEM wire 1..4 (the cluster shows only 3 dashes); only update latch on change.
       # Default to 3 if HUD has not published bars yet — OEM dist 0 = "disabled" (no ICC icon).
@@ -279,18 +279,23 @@ class CarController(CarControllerBase):
         # and only right after the gas pedal: a delayed wheel-UP step must not arm (Terra T1: UP then a quick DOWN
         # returns the camera to 60 before openpilot reaches 65; arming there would click the camera back to 65)
         # A rise during a sync already under way (e.g. a wheel UP while catching up) keeps it going (Terra X2).
-        self.speed_sync_armed = (op_kph > self.speed_sync_last_op and cam_next <= op_kph
-                                 and (self.speed_sync_gas_recent > 0 or self.speed_sync_armed))
+        # A sync under way survives a wheel DOWN step (openpilot lowers its target 5, the camera is still behind it;
+        # Neon S1). Arming itself still needs the gas rise.
+        rose_on_gas = op_kph > self.speed_sync_last_op and self.speed_sync_gas_recent > 0
+        self.speed_sync_armed = cam_next <= op_kph and (rose_on_gas or self.speed_sync_armed)
         self.speed_sync_clicks = 0
         self.speed_sync_wait = MK4_SPEED_SYNC_GAP_FRAMES  # let the camera settle first
       self.speed_sync_last_op = op_kph
     else:
       self.speed_sync_last_op = None  # set speed hidden (disengaged): the next engage is not a rise (Neon X3)
+    # lat-only / disengaged: a stale set speed must not click on re-engage. Checked before the wait (a brake during it
+    # counts too), and the gas pedal's recent window covers the frames longActive takes to come back after a gas tap
+    # mid-sync, which otherwise dropped the sync and left the camera behind (Neon S1).
+    if not (CC.longActive or gas_pressed or self.speed_sync_gas_recent > 0):
+      self.speed_sync_armed = False
     if self.speed_sync_wait > 0:
       self.speed_sync_wait -= 1
       return False
-    if not (CC.longActive or gas_pressed):
-      self.speed_sync_armed = False  # lat-only / disengaged: a stale set speed must not click on re-engage
     cam_active = ((acc_stock_raw[18] >> 3) & 0x7) == 3
     if not (self.speed_sync_armed and valid and CC.longActive and cam_active and not gas_pressed):
       return False

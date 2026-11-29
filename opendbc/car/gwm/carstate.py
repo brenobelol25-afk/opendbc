@@ -218,12 +218,15 @@ class CarState(CarStateBase):
       # latched speed_up/speed_down (not the raw click) are what we emit. The first press still initializes the set
       # speed from vEgo without stepping. Wheel follow-distance buttons move the camera's dash; the personality
       # follows it (interface.py). Stalk UP / lateral button cancels.
-      raw_speed_up = int(cp.vl["WHEEL_ACC_BUTTONS"]["AP_INCREASE_SPEED_COMMAND"])
-      raw_speed_down = int(cp.vl["WHEEL_ACC_BUTTONS"]["AP_DECREASE_SPEED_COMMAND"])
+      # a click is one 0x254 frame: when card drains [1, 0] in one step vl reads 0, so look at every frame (as GEAR_STALK)
+      raw_speed_up = int(bool(cp.vl["WHEEL_ACC_BUTTONS"]["AP_INCREASE_SPEED_COMMAND"])
+                         or any(cp.vl_all["WHEEL_ACC_BUTTONS"]["AP_INCREASE_SPEED_COMMAND"]))
+      raw_speed_down = int(bool(cp.vl["WHEEL_ACC_BUTTONS"]["AP_DECREASE_SPEED_COMMAND"])
+                           or any(cp.vl_all["WHEEL_ACC_BUTTONS"]["AP_DECREASE_SPEED_COMMAND"]))
       if raw_speed_up and not self.prev_raw_speed_up and self.scroll_up_idle >= MK4_SCROLL_DEBOUNCE:
-        self.scroll_up_hold = MK4_SCROLL_HOLD if self.scroll_up_hold <= 0 else self.scroll_up_hold + MK4_CRUISE_LONG_PRESS
+        self.scroll_up_hold = MK4_SCROLL_HOLD if not self.prev_speed_up else self.scroll_up_hold + MK4_CRUISE_LONG_PRESS
       if raw_speed_down and not self.prev_raw_speed_down and self.scroll_down_idle >= MK4_SCROLL_DEBOUNCE:
-        self.scroll_down_hold = MK4_SCROLL_HOLD if self.scroll_down_hold <= 0 else self.scroll_down_hold + MK4_CRUISE_LONG_PRESS
+        self.scroll_down_hold = MK4_SCROLL_HOLD if not self.prev_speed_down else self.scroll_down_hold + MK4_CRUISE_LONG_PRESS
       self.scroll_up_idle = 0 if raw_speed_up else min(self.scroll_up_idle + 1, MK4_SCROLL_DEBOUNCE)
       self.scroll_down_idle = 0 if raw_speed_down else min(self.scroll_down_idle + 1, MK4_SCROLL_DEBOUNCE)
       self.prev_raw_speed_up, self.prev_raw_speed_down = raw_speed_up, raw_speed_down
