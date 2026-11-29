@@ -11,6 +11,7 @@ from collections import Counter
 from opendbc.can.dbc import SignalType
 from opendbc.can.packer import CANPacker
 from opendbc.car import gen_empty_fingerprint, structs
+from opendbc.car.gwm.carstate import MK4_CRUISE_LONG_PRESS
 from opendbc.car.gwm.interface import CarInterface, MK4_EPS_FAULT_FRAMES
 from opendbc.car.gwm.values import CAR
 
@@ -80,6 +81,27 @@ class TestMk4EndToEnd(unittest.TestCase):
     steer = [dat for addr, dat, bus in self._apply(lat_active=False) if addr == 0x12B and bus == 0]
     self.assertEqual(len(steer), 1)
     self.assertEqual((steer[0][21], steer[0][22]), (0x1F, 0x81))
+
+  def _scroll_down_held(self, pattern):
+    """Frames the synthetic decelCruise press is held for a raw AP_DECREASE_SPEED_COMMAND pattern (one value per
+    10 ms step). One click holds MK4_SCROLL_HOLD frames (one 5 km/h step); each extra click adds a long-press cycle."""
+    held, pressed = 0, False
+    for raw in pattern + [0] * 200:
+      ret = self._update(("WHEEL_ACC_BUTTONS", 0, {"AP_DECREASE_SPEED_COMMAND": raw}))
+      for b in ret.buttonEvents:
+        if b.type == BT.decelCruise:
+          pressed = b.pressed
+      held += pressed
+    return held
+
+  def test_scroll_pulses_49_ms_apart_are_one_click(self):
+    # route 1f9 188 s: the camera stepped once (55->50) for two pulses 49 ms apart, openpilot twice (55->45)
+    one = self._scroll_down_held([1] * 5)
+    self.assertEqual(self._scroll_down_held([1] * 5 + [0] * 5 + [1] * 5), one)
+
+  def test_scroll_pulses_455_ms_apart_are_two_clicks(self):
+    one = self._scroll_down_held([1] * 5)
+    self.assertEqual(self._scroll_down_held([1] * 5 + [0] * 45 + [1] * 5), one + MK4_CRUISE_LONG_PRESS)
 
   def _eps_not_obeying(self, frames, desired, enabled=True):
     """controlsd's loop: latActive drops while carState reports the fault (controlsd.py CC.latActive)."""

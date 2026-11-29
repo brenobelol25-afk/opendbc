@@ -19,6 +19,10 @@ ButtonType = structs.CarState.ButtonEvent.Type
 # VCruiseHelper. Cost: the step lands ~0.5 s after the click (the long-press threshold). MK4-only.
 MK4_CRUISE_LONG_PRESS = 50  # mirrors CRUISE_LONG_PRESS in selfdrive/car/cruise.py
 MK4_SCROLL_HOLD = MK4_CRUISE_LONG_PRESS + 4  # 54
+# The camera takes two scroll pulses 49 ms apart as one click (route 1f9 188 s: it went 55->50 while openpilot stepped
+# twice, and the cluster stayed 5 km/h above for the rest of the session) and 455 ms apart as two. A pulse that starts
+# this soon after the previous one ended is the same click.
+MK4_SCROLL_DEBOUNCE = 15  # frames (100 Hz)
 
 # MK4 steeringPressed hysteresis (shared EventName.steerOverride / "take control"):
 # route 00000016: eng+lat p90 |tq|~90, real grabs 122–257. Flat threshold 120 chattered at the
@@ -61,6 +65,8 @@ class CarState(CarStateBase):
     self.prev_raw_speed_down = 0
     self.scroll_up_hold = 0
     self.scroll_down_hold = 0
+    self.scroll_up_idle = MK4_SCROLL_DEBOUNCE    # frames since the raw UP pulse ended (saturates)
+    self.scroll_down_idle = MK4_SCROLL_DEBOUNCE
     self.prev_cancel = 0
     self.prev_drive_mode = -1
     self.prev_lkas = 0
@@ -208,15 +214,18 @@ class CarState(CarStateBase):
 
       # Wheel scroll = set-speed +/-. Each momentary click is stretched into a synthetic long-press so
       # VCruiseHelper steps +/-5 km/h (see MK4_SCROLL_HOLD); a click while still held adds another cycle so
-      # rapid clicks accumulate. The latched speed_up/speed_down (not the raw click) are what we emit. The
-      # first press still initializes the set speed from vEgo without stepping. Wheel follow-distance buttons
-      # move the camera's dash; the personality follows it (interface.py). Stalk UP / lateral button cancels.
+      # rapid clicks accumulate (a pulse right after another is the same click, see MK4_SCROLL_DEBOUNCE). The
+      # latched speed_up/speed_down (not the raw click) are what we emit. The first press still initializes the set
+      # speed from vEgo without stepping. Wheel follow-distance buttons move the camera's dash; the personality
+      # follows it (interface.py). Stalk UP / lateral button cancels.
       raw_speed_up = int(cp.vl["WHEEL_ACC_BUTTONS"]["AP_INCREASE_SPEED_COMMAND"])
       raw_speed_down = int(cp.vl["WHEEL_ACC_BUTTONS"]["AP_DECREASE_SPEED_COMMAND"])
-      if raw_speed_up and not self.prev_raw_speed_up:
+      if raw_speed_up and not self.prev_raw_speed_up and self.scroll_up_idle >= MK4_SCROLL_DEBOUNCE:
         self.scroll_up_hold = MK4_SCROLL_HOLD if self.scroll_up_hold <= 0 else self.scroll_up_hold + MK4_CRUISE_LONG_PRESS
-      if raw_speed_down and not self.prev_raw_speed_down:
+      if raw_speed_down and not self.prev_raw_speed_down and self.scroll_down_idle >= MK4_SCROLL_DEBOUNCE:
         self.scroll_down_hold = MK4_SCROLL_HOLD if self.scroll_down_hold <= 0 else self.scroll_down_hold + MK4_CRUISE_LONG_PRESS
+      self.scroll_up_idle = 0 if raw_speed_up else min(self.scroll_up_idle + 1, MK4_SCROLL_DEBOUNCE)
+      self.scroll_down_idle = 0 if raw_speed_down else min(self.scroll_down_idle + 1, MK4_SCROLL_DEBOUNCE)
       self.prev_raw_speed_up, self.prev_raw_speed_down = raw_speed_up, raw_speed_down
       speed_up = int(self.scroll_up_hold > 0)
       speed_down = int(self.scroll_down_hold > 0)
