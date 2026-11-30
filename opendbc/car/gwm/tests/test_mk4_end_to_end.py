@@ -13,6 +13,7 @@ from opendbc.can.packer import CANPacker
 from opendbc.car import gen_empty_fingerprint, structs
 from opendbc.car.gwm.carstate import MK4_CRUISE_LONG_PRESS
 from opendbc.car.gwm.interface import CarInterface, MK4_EPS_FAULT_FRAMES
+from opendbc.car.gwm.mk4_lat_latch import MK4_LAT_QUIET_FRAMES
 from opendbc.car.gwm.values import CAR
 
 BT = structs.CarState.ButtonEvent.Type
@@ -120,6 +121,13 @@ class TestMk4EndToEnd(unittest.TestCase):
       one = self._scroll_held(button, [1])
       self.assertEqual(self._scroll_held(button, [1] + [0] * (one - 1) + [1]), one + MK4_CRUISE_LONG_PRESS, button)
 
+  def _engage(self):
+    """Low speed: the carcontroller sends the angle request once the hands are off and the wheel still for 0.3 s."""
+    for _ in range(MK4_LAT_QUIET_FRAMES + 2):
+      self._update(("RX_STEER_RELATED", 0, {"A_RX_STEER_REQUESTED": 1}))
+      self._apply(lat_active=True)
+    self.assertTrue(self.CI.CC.lat_active_out)
+
   def _eps_not_obeying(self, frames, desired, enabled=True):
     """controlsd's loop: latActive drops while carState reports the fault (controlsd.py CC.latActive)."""
     ret = None
@@ -132,6 +140,7 @@ class TestMk4EndToEnd(unittest.TestCase):
 
   def test_eps_not_obeying_hands_off_raises_a_fault(self):
     # wheel at 0, plan at 10 deg, EPS refusing, no driver torque: the steering stopped and nothing said so
+    self._engage()
     self.assertFalse(self._eps_not_obeying(MK4_EPS_FAULT_FRAMES, 10.0)[0].steerFaultTemporary)
     # held through the 3 s soft disable, though latActive dropped and stopped the counter
     _, faults = self._eps_not_obeying(300, 10.0)
@@ -141,7 +150,19 @@ class TestMk4EndToEnd(unittest.TestCase):
 
   def test_eps_not_obeying_on_the_plan_is_not_a_fault(self):
     # the spurious highway A_RX=2 (route 103): the wheel stays on the plan
+    self._engage()
     self.assertFalse(any(self._eps_not_obeying(MK4_EPS_FAULT_FRAMES * 3, 0.5)[1]))
+
+  def test_wheel_left_idle_past_the_clip_is_not_a_fault(self):
+    # routes 201 9:00 / 10:24: a tight turn past 330 deg with light hands. The carcontroller leaves the wheel idle, so the
+    # EPS does not obey and the wheel is far off the plan; with CC.latActive still on that read as a fault after ~1.5 s.
+    self._engage()
+    stalk = {"STEERING_ANGLE": 340., "STEERING_DIRECTION": 0}
+    for _ in range(MK4_EPS_FAULT_FRAMES * 3):
+      ret = self._update(("RX_STEER_RELATED", 0, {"A_RX_STEER_REQUESTED": 2}), ("STEER_AND_AP_STALK", 0, stalk))
+      self.assertFalse(ret.steerFaultTemporary)
+      self._apply(lat_active=True)
+      self.assertFalse(self.CI.CC.lat_active_out)
 
 
 if __name__ == "__main__":

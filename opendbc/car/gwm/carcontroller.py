@@ -6,6 +6,7 @@ from opendbc.car.lateral import apply_meas_steer_torque_limits, apply_steer_angl
 from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.vehicle_model import VehicleModel
 from opendbc.car.gwm import gwmcan
+from opendbc.car.gwm.mk4_lat_latch import Mk4LatLatch
 from opendbc.car.gwm.values import CarControllerParams, CAR
 
 SteerControlType = structs.CarParams.SteerControlType
@@ -27,19 +28,7 @@ MK4_HANDS_ON_TORQUE = 120      # floor (was 65): above the OEM hands-on recognit
 MK4_HANDS_ON_TORQUE_MAX = 170  # cap: strong hands-on, still below the driver's real hard grabs (125-214)
 MK4_HANDS_ON_ANGLE_GAIN = 8    # extra spoofed torque per deg of |apply_angle| (mimics MK3's dynamic scaling)
 
-# MK4 carcontroller lat_active latch (NOT carstate.steeringPressed — that is the separate shared-code
-# steerOverride event, on above 155 / off below 120). This path drops latActive for STEER_CMD only. Tuned for fully
-# hands-off use. 100 sustained was the "soquinho" cause: the torque sensor reads EPS reaction torque
-# up to ~134 hands-off in light curves (routes 56/57/58: >100 for 8-23% of curve time), so the latch
-# false-tripped ~1x/36s engaged and released the wheel mid-curve for the 1 s hold. 100 Hz replay on
-# route 1f: 130/170 keeps every real grab (2/2) with ZERO hands-off trips (sustained hands-off never
-# exceeds 140; longest run >120 was 160 ms). Trade-off: a gentle grab below 130 sustained no longer
-# hands off (the old reason for 100) — accepted, it cost a soquinho every ~36 s.
-OVERRIDE_TORQUE = 130          # sustained |driver torque| to hand off; hands-off peaks (~134) are single frames, absorbed by debounce
-OVERRIDE_INSTANT_TORQUE = 170  # firm grab -> release within one frame
-OVERRIDE_FRAMES = 10           # ~100 ms @100 Hz
-# Hold lat off ~1 s after override (OEM-style) so OP does not re-grab every torque dip.
-OVERRIDE_HOLD_FRAMES = 100
+# MK4 lat_active (driver override hold, low-speed re-entry, wheel past the clip): see mk4_lat_latch.py
 # MK4 HUD: below this speed controlsd drops latActive (standstill), but the LKAS icon stays on while engaged.
 MK4_HUD_STANDSTILL_SPEED = 0.5  # m/s (controlsd standstill gate is 0.3)
 # Cluster follow dashes from the driving personality (True) or the camera's own (False, ICC icon test).
@@ -99,9 +88,8 @@ class CarController(CarControllerBase):
     self.accel = 0.0
     self.is_mk4 = CP.carFingerprint == CAR.GWM_HAVAL_H6_MK4
     self.VM = VehicleModel(CP)
-    self.override_active = False   # MK4: debounced driver-override latch
-    self.override_counter = 0
-    self.override_hold = 0         # MK4: frames remaining in the post-override OEM-style hold-off
+    self.lat_latch = Mk4LatLatch()  # MK4: when the angle request is sent (see mk4_lat_latch.py)
+    self.lat_active_out = False     # lat_active actually sent last frame (the EPS-fault gate in interface.py reads it)
     self.regen_brake = False       # MK4: hysteretic REGEN state latch (BRAKE_GAS_STATE only; see MK4_REGEN_*)
     self.brake_mode = False        # MK4: last BRAKE_OR_GAS_REQ was brake (anti-dither; see MK4_BRAKE_*)
     # OEM cluster (0x2AB): latch last good set-speed + follow dashes so the Vmax icon stays solid
@@ -326,30 +314,15 @@ class CarController(CarControllerBase):
     can_sends = []
     actuators = CC.actuators
     if self.is_mk4:
-      tq = abs(CS.out.steeringTorque)
-      if tq > OVERRIDE_INSTANT_TORQUE:
-        self.override_counter = OVERRIDE_FRAMES
-      elif tq > OVERRIDE_TORQUE:
-        self.override_counter = min(OVERRIDE_FRAMES, self.override_counter + 1)
-      else:
-        self.override_counter = max(0, self.override_counter - 1)
-      if self.override_active:
-        # OEM-style hold: keep control handed back for OVERRIDE_HOLD_FRAMES, then release only once the
-        # driver torque has actually decayed.
-        if self.override_hold > 0:
-          self.override_hold -= 1
-        if self.override_counter <= 0 and self.override_hold <= 0:
-          self.override_active = False
-      elif self.override_counter >= OVERRIDE_FRAMES:
-        self.override_active = True
-        self.override_hold = OVERRIDE_HOLD_FRAMES
-      lat_active = CC.latActive and not self.override_active
+      lat_active = self.lat_latch.update(CC.latActive, CS.out.steeringTorque, CS.out.steeringAngleDeg,
+                                         CS.out.vEgoRaw * CV.MS_TO_KPH)
 
       camera_deactivated = CS.acc_stock_raw is not None and (CS.acc_stock_raw[18] & 0x38) == 0x08
       camera_exit_flag = CS.acc_stock_raw is not None and bool(CS.acc_stock_raw[17] & 0x04)
       self.update_quiet_cancel(CC, CS.out.gasPressed, camera_deactivated, camera_exit_flag)
     else:
       lat_active = CC.latActive and abs(CS.out.steeringTorque) < MAX_USER_TORQUE
+    self.lat_active_out = lat_active
 
     # Increment counter so cancel is prioritized even without openpilot longitudinal
     if CC.cruiseControl.cancel:
