@@ -2,7 +2,8 @@
 handed back near center and still."""
 import unittest
 
-from opendbc.car.gwm.mk4_lat_latch import Mk4LatLatch, MK4_LAT_ACTIVE_HAND_FRAMES, MK4_LAT_LC_GRAB, MK4_LAT_RETURN_DEG, OVERRIDE_HOLD_FRAMES
+from opendbc.car.gwm.mk4_lat_latch import (Mk4LatLatch, MK4_LAT_ACTIVE_HAND_FRAMES, MK4_LAT_AGREE_HOLD_FRAMES, MK4_LAT_LC_GRAB,
+                                           MK4_LAT_RETURN_DEG, OVERRIDE_HOLD_FRAMES)
 
 
 class TestMk4LatLatch(unittest.TestCase):
@@ -124,6 +125,14 @@ class TestMk4LatLatch(unittest.TestCase):
   def test_lane_change_push_against_the_blinker_takes_over(self):
     self.run_frames(20, tq=-140., v=80., lc=1)
     self.assertTrue(self.L.override_active)
+
+  def test_highway_release_after_a_correction_frees_the_wheel_at_most_half_a_second(self):
+    # Fable review: the agreement rule used to reload the full 1 s, leaving the wheel free 1 s after the hand let go
+    self.grab()
+    self.run_frames(OVERRIDE_HOLD_FRAMES + 50, tq=70, cmd=-5., v=100.)  # long correction, hand still on
+    out = self.run_frames(MK4_LAT_AGREE_HOLD_FRAMES + 5, tq=0., v=100.)  # hand off
+    self.assertTrue(out[-1])
+    self.assertLessEqual(out.index(True), MK4_LAT_AGREE_HOLD_FRAMES)
 
 
 if __name__ == "__main__":

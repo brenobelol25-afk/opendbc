@@ -40,15 +40,17 @@ MK4_LAT_RATE_FRAMES = 10       # wheel rate over 0.1 s of measured angle (carsta
 # elsewhere; at the hand-back openpilot's command opposed the driver in 78%: back to the old lane / the lane center).
 # Two conditions keep the hold alive while the driver's hand is still working; both need the hand, so a released wheel
 # always comes back as before (a pure "command agrees with the wheel" gate never hands back if a free wheel drifts).
-# - >= 40 kph: |torque| > 60 AND |commanded angle - wheel| > 3 deg refreshes the full hold (independent analysis 1).
+# - >= 40 kph: |torque| > 60 AND |commanded angle - wheel| > 3 deg keeps at least 0.5 s of hold (independent analysis 1;
+#   the full 1 s left the wheel free ~1 s after a highway correction ended, 97 s hands-off; 0.5 s: 33 s, Fable review).
 # - < 40 kph: |torque| > 80 keeps at least 0.3 s of hold (independent analysis 2): at low speed 3 deg is model jitter,
 #   so the agreement test there cost 7.5% of city lateral (3.5% hands-off).
-# Replay (16 drives): fights >= 40 kph 171 -> 69, < 40 kph 302 -> 229, mid-corner re-grabs stay 0; lateral lost
-# >= 40 kph 177 s (97 hands-off) of 105 min, < 40 kph 73 s (26 hands-off) of 97 min. On real hand-backs, torque 80-130 in
+# Replay (16 drives): fights >= 40 kph 171 -> 99, < 40 kph 302 -> 228, mid-corner re-grabs stay 0; lateral lost
+# >= 40 kph 76 s (33 hands-off) of 105 min, < 40 kph 64 s (21 hands-off) of 97 min. On real hand-backs, torque 80-130 in
 # the last 0.3 s preceded a new push in 72% (>= 40 kph) / 86% (< 40 kph) vs 50% / 62% without.
 MK4_LAT_AGREE_MIN_KPH = 40.
 MK4_LAT_HANDS_ON_TORQUE = 60
 MK4_LAT_AGREE_DEG = 3.
+MK4_LAT_AGREE_HOLD_FRAMES = 50
 MK4_LAT_ACTIVE_HAND_TORQUE = 80
 MK4_LAT_ACTIVE_HAND_FRAMES = 30
 
@@ -92,7 +94,7 @@ class Mk4LatLatch:
         self.override_hold = OVERRIDE_HOLD_FRAMES
       elif v_kph >= MK4_LAT_AGREE_MIN_KPH:
         if tq > MK4_LAT_HANDS_ON_TORQUE and abs(cmd_deg - wheel_deg) > MK4_LAT_AGREE_DEG:
-          self.override_hold = OVERRIDE_HOLD_FRAMES
+          self.override_hold = max(self.override_hold, MK4_LAT_AGREE_HOLD_FRAMES)
       elif tq > MK4_LAT_ACTIVE_HAND_TORQUE:
         self.override_hold = max(self.override_hold, MK4_LAT_ACTIVE_HAND_FRAMES)
       self.override_hold = max(0, self.override_hold - 1)

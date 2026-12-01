@@ -27,7 +27,8 @@ the command clips, so a re-grab at 410 deg pulled the wheel back 50-80 deg.
    |wheel| <= 30 deg and |wheel rate| <= 30 deg/s (rate over 0.1 s of measured angle). Any speed.
 4. **Hand still working** (added after the highway analysis below; both conditions need the hand, so a released wheel
    comes back exactly as in 1-3):
-   - >= 40 kph: |torque| > 60 and |commanded angle - wheel| > 3 deg refreshes the full hold;
+   - >= 40 kph: |torque| > 60 and |commanded angle - wheel| > 3 deg keeps at least 0.5 s of hold (driver's choice after
+     the Fable review: the full 1 s left the wheel free ~1 s after a highway correction ended);
    - < 40 kph: |torque| > 80 keeps at least 0.3 s of hold.
 
 5. **Lane change** (driver's choice, 2026-12-01: the nudge toward the blinker makes openpilot change lanes): with one
@@ -109,7 +110,8 @@ Round-2 proposals (`fable_round2/`, `neon_round2/`, combinations in `claude_roun
 | Rules 1-3 | 171 | 302 | - | - |
 | fable: rule 4a at all speeds | 68 | 73 | 187 (102) | 410 (195) |
 | neon: agreement gate >= 40 (deadlocks a released wheel) + active hand | 57 | 228 | 136 (55) | 63 (20) |
-| **Shipped rule 4 (fable >= 40, neon's active hand < 40)** | **69** | **229** | **177 (97)** | **73 (26)** |
+| Rule 4 with the full 1 s hold at >= 40 (first shipped) | 69 | 229 | 177 (97) | 73 (26) |
+| **Shipped rule 4 (0.5 s at >= 40, neon's active hand < 40)** | **99** | **228** | **76 (33)** | **64 (21)** |
 
 The agreement rule below 40 kph cost 7.5% of city lateral (3.5% hands-off, waits up to 7.5 s): 3 deg is model jitter
 there. Rule 4 only lengthens holds (mid-corner re-grabs stay 0; at corners the hand-back is later in 38%, p90 +1.25 s).
@@ -148,8 +150,8 @@ does the same on every intervention; watch for it on the drive.
   kick over 170 while openpilot steers hands-off, e.g. a kerb mid-roundabout) would free the wheel there: in 3.2 h of
   openpilot steering, 4 trips went straight from rest to > 170 and all 4 were sustained pushes, no isolated spike
   (`claude_round2/spikes.py`). Not mitigated; revisit if one shows up.
-- Rule 4a reloads the full 1 s hold, so after a highway correction the wheel stays free ~1 s after the hand lets go
-  (97 s hands-off at >= 40 kph in the replay). Shorter: 0.5 s -> 99 fights / 33 s, 0.3 s -> 112 / 17 s (Fable review).
+- Rule 4a keeps 0.5 s of hold (was the full 1 s: the wheel stayed free ~1 s after a highway correction ended, 97 s
+  hands-off at >= 40 kph in the replay; 0.5 s: 99 fights / 33 s; 0.3 s: 112 / 17 s; Fable review, driver's choice).
 - Lane change assist can start while the latch holds the wheel (DesireHelper sees CC.latActive); the hand-back is bumpless.
 - The authority ramp starts only once A_RX = 1 and then never stalls (an A_RX dip mid-ramp keeps ramping).
 
