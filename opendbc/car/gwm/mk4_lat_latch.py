@@ -33,9 +33,9 @@ MK4_LAT_RETURN_DEG = 30.
 MK4_LAT_RETURN_RATE = 30.      # deg/s
 MK4_LAT_RATE_FRAMES = 10       # wheel rate over 0.1 s of measured angle (carstate STEERING_RATE is not validated on MK4)
 # STEER_ANGLE_MAX is 360: past it the command clips, and a request that came back at 410 deg pulled the wheel back
-# 50-80 deg (routes 201 9:00, 10:24). Never hold the wheel past MK4_LAT_MAX_DEG, at any speed.
+# 50-80 deg (routes 201 9:00, 10:24). Never START holding a wheel past MK4_LAT_MAX_DEG (e.g. leaving a standstill
+# mid-U-turn with the wheel still); a turn openpilot is already steering is never dropped by it.
 MK4_LAT_MAX_DEG = 330.
-MK4_LAT_MAX_RESUME_DEG = 300.
 
 
 class Mk4LatLatch:
@@ -44,7 +44,8 @@ class Mk4LatLatch:
     self.override_counter = 0
     self.override_hold = 0
     self.return_wait = False   # override over, waiting for the wheel back near center (gwmLatState wheelReturning)
-    self.past_max = False
+    self.past_max = False      # request held off: it would start on a wheel past MK4_LAT_MAX_DEG (gwmLatState wheelPastMax)
+    self.active = False
     self.lat_request_last = False
     self.angles: deque[float] = deque(maxlen=MK4_LAT_RATE_FRAMES + 1)
 
@@ -80,10 +81,8 @@ class Mk4LatLatch:
       self.override_active = True
       self.override_hold = OVERRIDE_HOLD_FRAMES
 
-    if abs(wheel_deg) > MK4_LAT_MAX_DEG:
-      self.past_max = True
-    elif abs(wheel_deg) < MK4_LAT_MAX_RESUME_DEG:
-      self.past_max = False
-
+    active = lat_request and not self.override_active
+    self.past_max = active and not self.active and abs(wheel_deg) > MK4_LAT_MAX_DEG
+    self.active = active and not self.past_max
     self.lat_request_last = lat_request
-    return lat_request and not self.override_active and not self.past_max
+    return self.active

@@ -152,9 +152,8 @@ class TestMk4EndToEnd(unittest.TestCase):
     self.assertFalse(any(self._eps_not_obeying(MK4_EPS_FAULT_FRAMES * 3, 0.5)[1]))
 
   def test_wheel_left_idle_past_the_clip_is_not_a_fault(self):
-    # routes 201 9:00 / 10:24: a tight turn past 330 deg with light hands. The carcontroller leaves the wheel idle, so the
-    # EPS does not obey and the wheel is far off the plan; with CC.latActive still on that read as a fault after ~1.5 s.
-    self._engage()
+    # leaving a standstill mid-U-turn, wheel still past 330 deg, light hands. The carcontroller does not start the request,
+    # so the EPS does not obey and the wheel is far off the plan; with CC.latActive on that read as a fault after ~1.5 s.
     stalk = {"STEERING_ANGLE": 340., "STEERING_DIRECTION": 0}
     for _ in range(MK4_EPS_FAULT_FRAMES * 3):
       ret = self._update(("RX_STEER_RELATED", 0, {"A_RX_STEER_REQUESTED": 2}), ("STEER_AND_AP_STALK", 0, stalk))

@@ -27,9 +27,10 @@ the command clips, so a re-grab at 410 deg pulled the wheel back 50-80 deg.
    center and still: |wheel| <= 30 deg and |wheel rate| <= 30 deg/s (rate over 0.1 s of measured angle). At all speeds.
 4. **Resume into a turning wheel**: when `latActive` rises (engage, leaving a standstill) with |wheel| > 30 deg and
    |rate| > 30 deg/s, the wheel is the driver's (same as an override) until handed back.
-5. **Never hold past 330 deg** (any speed), back below 300 deg: openpilot itself can steer a very tight turn into the
-   360 clip; this keeps it off there.
-6. A turn openpilot is already steering is never dropped by rules 3-4.
+5. **Never start holding a wheel past 330 deg** (any speed): a request that begins there is clipped to 360 and pulls
+   the wheel back (e.g. leaving a standstill mid-U-turn with the wheel still, which rule 4 does not catch).
+6. A turn openpilot is already steering is never dropped by rules 3-5: if openpilot itself winds the wheel past 330 deg,
+   it keeps steering (the 360 command clip is the limit), the driver does not have to take over.
 
 `interface.py` counts the EPS fault (`steerFaultTemporary`) against what the carcontroller **actually requested**
 (`CC.lat_active_out`), not `CC.latActive`: while the latch leaves the wheel idle the EPS is not meant to obey, and a hold

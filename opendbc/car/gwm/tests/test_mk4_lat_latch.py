@@ -1,7 +1,7 @@
 """MK4 lateral hand-off latch (mk4_lat_latch.py): override hold, wheel handed back near center, wheel past the clip."""
 import unittest
 
-from opendbc.car.gwm.mk4_lat_latch import (Mk4LatLatch, MK4_LAT_MAX_DEG, MK4_LAT_MAX_RESUME_DEG, MK4_LAT_RETURN_DEG,
+from opendbc.car.gwm.mk4_lat_latch import (Mk4LatLatch, MK4_LAT_MAX_DEG, MK4_LAT_RETURN_DEG,
                                            OVERRIDE_HOLD_FRAMES)
 
 
@@ -75,14 +75,19 @@ class TestMk4LatLatch(unittest.TestCase):
     self.assertTrue(all(self.run_frames(250, tq=50., rate=100.)))  # hands-off, to 250 deg
     self.assertGreater(self.wheel, MK4_LAT_RETURN_DEG)
 
-  def test_never_holds_the_wheel_past_the_clip(self):
-    self.run_frames(1)
-    self.wheel = MK4_LAT_MAX_DEG + 1
-    self.assertFalse(self.run_frames(1)[0])
-    self.wheel = MK4_LAT_MAX_RESUME_DEG + 5  # hysteresis
-    self.assertFalse(self.run_frames(1)[0])
-    self.wheel = MK4_LAT_MAX_RESUME_DEG - 5
+  def test_never_starts_on_a_wheel_past_the_clip(self):
+    # leaving a standstill mid-U-turn with the wheel still past 330: the command would clip at 360 and pull it back
+    self.wheel = MK4_LAT_MAX_DEG + 20
+    self.run_frames(20, req=False)
+    self.assertFalse(any(self.run_frames(50)))
+    self.assertTrue(self.L.past_max)  # gwmLatState wheelPastMax
+    self.wheel = MK4_LAT_MAX_DEG - 5
     self.assertTrue(self.run_frames(1)[0])
+    self.assertFalse(self.L.past_max)
+
+  def test_a_turn_openpilot_steers_past_330_is_kept(self):
+    self.assertTrue(all(self.run_frames(400, tq=50., rate=100.)))  # hands-off, to 400 deg
+    self.assertGreater(self.wheel, MK4_LAT_MAX_DEG)
 
 
 if __name__ == "__main__":
