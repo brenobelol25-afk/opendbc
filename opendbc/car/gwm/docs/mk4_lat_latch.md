@@ -85,8 +85,13 @@ Counterfactual caveat: the torque was recorded under the old latch; the driver m
 
 - After taking over in a long bend or a roundabout, openpilot only steers again once the wheel is back under 30 deg.
 - `steerSaturated` ("Turn Exceeds Steering Limit"): controlsd still sees `latActive` while the latch holds the wheel
-  idle; once 2 s pass without `steeringPressed` (155 on / 120 off) in a curve > 1 m/s^2, the visual alert can show
-  (no sound on MK4, no disengage).
+  idle. latcontrol_angle flags saturation after `steerLimitTimer` (1.0 s) of an angle error worth >= 0.6 m/s^2
+  (`GWM_SATURATION_LAT_ACCEL`); selfdrived then shows the visual alert (no sound on MK4, no disengage) if 2 s passed
+  without `steeringPressed` (155 on / 120 off) and the desired lateral accel is > 1 m/s^2 and undershot by > 1.2x.
+- Hand-back in a brisk highway curve (pre-existing, any engage does it): `apply_steer_angle_limits_vm` caps the command
+  at 3 m/s^2 (16 deg of wheel at 100 kph), so a hand-back with the wheel between that and 30 deg starts above the cap;
+  the panda rejects the first frames until the command walks down to the wheel. Narrower than with the old latch,
+  which handed back at any angle.
 
 ## Logging and validation
 
