@@ -27,15 +27,14 @@ OVERRIDE_HOLD_FRAMES = 100
 # request now comes back only once the driver has handed back a wheel near center and still: |wheel| <= MK4_LAT_RETURN_DEG
 # and |rate| <= MK4_LAT_RETURN_RATE. Position, not hand force: this driver's hand alone holds 54 median / > 75 a third of
 # the time on a straight road, so a "hands off" torque gate kept lateral off on straights and still let it in mid-corner.
+# The latch runs while disengaged too: a turn the driver made just before engaging stays theirs until handed back.
+# One rule on purpose: resetting on disengage, a turning-wheel check on engage and a 330 deg start limit were tried
+# and dropped (docs/mk4_lat_latch.md): they only patched each other's side effects.
 # Replay of 16 drives / 238 min engaged: mid-corner re-grabs 141 -> 0, re-grabs at >= 40 kph followed by a new override
-# 242 -> 171, wait on straights 70 s in total (p50 0.03 s), hands-off lateral lost at >= 40 kph 26 s.
+# 242 -> 171, wait on straights 69 s in total (p50 0.03 s), hands-off lateral lost at >= 40 kph 26 s.
 MK4_LAT_RETURN_DEG = 30.
 MK4_LAT_RETURN_RATE = 30.      # deg/s
 MK4_LAT_RATE_FRAMES = 10       # wheel rate over 0.1 s of measured angle (carstate STEERING_RATE is not validated on MK4)
-# STEER_ANGLE_MAX is 360: past it the command clips, and a request that came back at 410 deg pulled the wheel back
-# 50-80 deg (routes 201 9:00, 10:24). Never START holding a wheel past MK4_LAT_MAX_DEG (e.g. leaving a standstill
-# mid-U-turn with the wheel still); a turn openpilot is already steering is never dropped by it.
-MK4_LAT_MAX_DEG = 330.
 
 
 class Mk4LatLatch:
@@ -43,10 +42,7 @@ class Mk4LatLatch:
     self.override_active = False
     self.override_counter = 0
     self.override_hold = 0
-    self.return_wait = False   # override over, waiting for the wheel back near center (gwmLatState wheelReturning)
-    self.past_max = False      # request held off: it would start on a wheel past MK4_LAT_MAX_DEG (gwmLatState wheelPastMax)
-    self.active = False
-    self.lat_request_last = False
+    self.return_wait = False   # hold over, waiting for the wheel back near center (gwmLatState wheelReturning)
     self.angles: deque[float] = deque(maxlen=MK4_LAT_RATE_FRAMES + 1)
 
   def update(self, lat_request: bool, driver_torque: float, wheel_deg: float) -> bool:
@@ -62,11 +58,6 @@ class Mk4LatLatch:
     else:
       self.override_counter = max(0, self.override_counter - 1)
 
-    # openpilot asks to steer (engage, or leaving a standstill) into a wheel the driver is turning: theirs until handed back
-    if lat_request and not self.lat_request_last and abs(wheel_deg) > MK4_LAT_RETURN_DEG and abs(rate) > MK4_LAT_RETURN_RATE:
-      self.override_active = True
-      self.override_hold = OVERRIDE_HOLD_FRAMES
-
     self.return_wait = False
     if self.override_active:
       if tq > OVERRIDE_TORQUE:
@@ -81,8 +72,4 @@ class Mk4LatLatch:
       self.override_active = True
       self.override_hold = OVERRIDE_HOLD_FRAMES
 
-    active = lat_request and not self.override_active
-    self.past_max = active and not self.active and abs(wheel_deg) > MK4_LAT_MAX_DEG
-    self.active = active and not self.past_max
-    self.lat_request_last = lat_request
-    return self.active
+    return lat_request and not self.override_active

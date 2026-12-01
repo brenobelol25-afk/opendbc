@@ -1,8 +1,8 @@
-"""MK4 lateral hand-off latch (mk4_lat_latch.py): override hold, wheel handed back near center, wheel past the clip."""
+"""MK4 lateral hand-off latch (mk4_lat_latch.py): after a driver override, openpilot steers again only once the wheel is
+handed back near center and still."""
 import unittest
 
-from opendbc.car.gwm.mk4_lat_latch import (Mk4LatLatch, MK4_LAT_MAX_DEG, MK4_LAT_RETURN_DEG,
-                                           OVERRIDE_HOLD_FRAMES)
+from opendbc.car.gwm.mk4_lat_latch import Mk4LatLatch, MK4_LAT_RETURN_DEG, OVERRIDE_HOLD_FRAMES
 
 
 class TestMk4LatLatch(unittest.TestCase):
@@ -33,7 +33,7 @@ class TestMk4LatLatch(unittest.TestCase):
     self.run_frames(10)
     self.grab()
     out = []
-    for _ in range(3):  # wind up to ~270 deg, hand over hand
+    for _ in range(3):  # wind up to ~285 deg, hand over hand
       out += self.run_frames(40, tq=150, rate=50.) + self.run_frames(150, tq=40, rate=50.)
     out += self.run_frames(250, tq=20, rate=-100.)  # unwind on caster torque, past the 1 s hold
     self.assertFalse(any(out))
@@ -59,35 +59,17 @@ class TestMk4LatLatch(unittest.TestCase):
     self.assertFalse(any(out[:OVERRIDE_HOLD_FRAMES - 1]))
     self.assertTrue(out[-1])
 
-  def test_resume_into_a_turning_wheel_is_the_drivers(self):
-    # standstill at an intersection: latActive comes back while the driver is already turning the wheel
-    self.run_frames(20, rate=200., req=False)
-    self.assertGreater(abs(self.wheel), MK4_LAT_RETURN_DEG)
-    self.assertFalse(self.run_frames(1, rate=200.)[0])
-    self.assertTrue(self.L.override_active)
-
-  def test_resume_into_a_still_wheel_steers(self):
-    self.wheel = 60.
-    self.run_frames(20, req=False)
-    self.assertTrue(self.run_frames(1)[0])
+  def test_a_turn_made_before_engaging_stays_the_drivers(self):
+    # the latch runs while disengaged: a push in a curve, then engage with the wheel still at 50 deg
+    self.run_frames(1, tq=200, req=False)
+    self.wheel = 50.
+    self.assertFalse(any(self.run_frames(300)))
+    self.wheel = MK4_LAT_RETURN_DEG - 5
+    self.assertTrue(self.run_frames(20)[-1])
 
   def test_a_turn_openpilot_steers_is_not_dropped(self):
-    self.assertTrue(all(self.run_frames(250, tq=50., rate=100.)))  # hands-off, to 250 deg
-    self.assertGreater(self.wheel, MK4_LAT_RETURN_DEG)
-
-  def test_never_starts_on_a_wheel_past_the_clip(self):
-    # leaving a standstill mid-U-turn with the wheel still past 330: the command would clip at 360 and pull it back
-    self.wheel = MK4_LAT_MAX_DEG + 20
-    self.run_frames(20, req=False)
-    self.assertFalse(any(self.run_frames(50)))
-    self.assertTrue(self.L.past_max)  # gwmLatState wheelPastMax
-    self.wheel = MK4_LAT_MAX_DEG - 5
-    self.assertTrue(self.run_frames(1)[0])
-    self.assertFalse(self.L.past_max)
-
-  def test_a_turn_openpilot_steers_past_330_is_kept(self):
     self.assertTrue(all(self.run_frames(400, tq=50., rate=100.)))  # hands-off, to 400 deg
-    self.assertGreater(self.wheel, MK4_LAT_MAX_DEG)
+    self.assertGreater(self.wheel, MK4_LAT_RETURN_DEG)
 
 
 if __name__ == "__main__":
