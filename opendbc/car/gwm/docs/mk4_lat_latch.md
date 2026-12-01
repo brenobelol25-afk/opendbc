@@ -29,8 +29,12 @@ the command clips, so a re-grab at 410 deg pulled the wheel back 50-80 deg.
    |rate| > 30 deg/s, the wheel is the driver's (same as an override) until handed back.
 5. **Never start holding a wheel past 330 deg** (any speed): a request that begins there is clipped to 360 and pulls
    the wheel back (e.g. leaving a standstill mid-U-turn with the wheel still, which rule 4 does not catch).
-6. A turn openpilot is already steering is never dropped by rules 3-5: if openpilot itself winds the wheel past 330 deg,
-   it keeps steering (the 360 command clip is the limit), the driver does not have to take over.
+   This happened once in the data: route 201 9:07.8, leaving a stop with the wheel still at 410 deg from the driver's
+   turn; the request started, the command clipped at 360 and pulled the wheel back ~50 deg.
+6. A turn openpilot is already steering is never dropped by rules 3-5, not even past 330 deg (the 360 command clip is
+   the limit there). In the data openpilot never winds the wheel that far by itself: over 141 min of it steering with no
+   driver push in the previous 5 s, the wheel was past 90 deg for 1.1 s and peaked at ~110 deg
+   (`_scripts/lat_latch/self_steer_max.py`).
 
 `interface.py` counts the EPS fault (`steerFaultTemporary`) against what the carcontroller **actually requested**
 (`CC.lat_active_out`), not `CC.latActive`: while the latch leaves the wheel idle the EPS is not meant to obey, and a hold
