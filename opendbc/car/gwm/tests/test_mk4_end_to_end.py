@@ -13,7 +13,6 @@ from opendbc.can.packer import CANPacker
 from opendbc.car import gen_empty_fingerprint, structs
 from opendbc.car.gwm.carstate import MK4_CRUISE_LONG_PRESS
 from opendbc.car.gwm.interface import CarInterface, MK4_EPS_FAULT_FRAMES
-from opendbc.car.gwm.mk4_lat_latch import MK4_LAT_QUIET_FRAMES
 from opendbc.car.gwm.values import CAR
 
 BT = structs.CarState.ButtonEvent.Type
@@ -122,8 +121,7 @@ class TestMk4EndToEnd(unittest.TestCase):
       self.assertEqual(self._scroll_held(button, [1] + [0] * (one - 1) + [1]), one + MK4_CRUISE_LONG_PRESS, button)
 
   def _engage(self):
-    """Low speed: the carcontroller sends the angle request once the hands are off and the wheel still for 0.3 s."""
-    for _ in range(MK4_LAT_QUIET_FRAMES + 2):
+    for _ in range(2):
       self._update(("RX_STEER_RELATED", 0, {"A_RX_STEER_REQUESTED": 1}))
       self._apply(lat_active=True)
     self.assertTrue(self.CI.CC.lat_active_out)

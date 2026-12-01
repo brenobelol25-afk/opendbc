@@ -28,7 +28,7 @@ MK4_HANDS_ON_TORQUE = 120      # floor (was 65): above the OEM hands-on recognit
 MK4_HANDS_ON_TORQUE_MAX = 170  # cap: strong hands-on, still below the driver's real hard grabs (125-214)
 MK4_HANDS_ON_ANGLE_GAIN = 8    # extra spoofed torque per deg of |apply_angle| (mimics MK3's dynamic scaling)
 
-# MK4 lat_active (driver override hold, low-speed re-entry, wheel past the clip): see mk4_lat_latch.py
+# MK4 lat_active (driver override hold, wheel handed back near center, wheel past the clip): see mk4_lat_latch.py
 # MK4 HUD: below this speed controlsd drops latActive (standstill), but the LKAS icon stays on while engaged.
 MK4_HUD_STANDSTILL_SPEED = 0.5  # m/s (controlsd standstill gate is 0.3)
 # Cluster follow dashes from the driving personality (True) or the camera's own (False, ICC icon test).
@@ -208,6 +208,19 @@ class CarController(CarControllerBase):
       hide_icc=not cruise_active,
     )
 
+  # card.py publishes why steering is held off (gwmLatState) from these
+  @property
+  def override_active(self) -> bool:
+    return self.lat_latch.override_active
+
+  @property
+  def past_max(self) -> bool:
+    return self.lat_latch.past_max
+
+  @property
+  def return_wait(self) -> bool:
+    return self.lat_latch.return_wait
+
   def angle_command(self, target_angle: float, CS, lat_active: bool) -> float:
     """Angle path: MK4 low-pass, the clamp around the measured wheel, then the VM jerk/accel limits and the MK4
     low-speed rate cap. The clamp acts on the target, before the rate limits: applied after them, a band change
@@ -314,8 +327,7 @@ class CarController(CarControllerBase):
     can_sends = []
     actuators = CC.actuators
     if self.is_mk4:
-      lat_active = self.lat_latch.update(CC.latActive, CS.out.steeringTorque, CS.out.steeringAngleDeg,
-                                         CS.out.vEgoRaw * CV.MS_TO_KPH)
+      lat_active = self.lat_latch.update(CC.latActive, CS.out.steeringTorque, CS.out.steeringAngleDeg)
 
       camera_deactivated = CS.acc_stock_raw is not None and (CS.acc_stock_raw[18] & 0x38) == 0x08
       camera_exit_flag = CS.acc_stock_raw is not None and bool(CS.acc_stock_raw[17] & 0x04)

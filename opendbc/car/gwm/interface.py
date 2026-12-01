@@ -68,7 +68,7 @@ class CarInterface(CarInterfaceBase):
     ret = super().apply(CC, now_nanos)
     if self.CP.carFingerprint == CAR.GWM_HAVAL_H6_MK4:
       # What the carcontroller actually requested, not CC.latActive: while it leaves the wheel idle (driver override hold,
-      # low-speed re-entry, wheel past the clip) the EPS is not meant to obey, and a hold longer than the 1.5 s grab
+      # waiting for the wheel back near center, wheel past the clip) the EPS is not meant to obey, and a hold longer than the 1.5 s grab
       # hold-off with light hands raised a false steerFaultTemporary latched until disengage (Neon, P3 review).
       self.lat_active = self.CC.lat_active_out
     return ret
