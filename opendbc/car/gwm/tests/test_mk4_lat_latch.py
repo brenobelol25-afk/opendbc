@@ -100,6 +100,18 @@ class TestMk4LatLatch(unittest.TestCase):
     out = self.run_frames(OVERRIDE_HOLD_FRAMES + 5, tq=70, cmd=-5., v=20.)
     self.assertTrue(out[-1])
 
+  def test_city_active_hand_never_shortens_a_longer_hold(self):
+    self.grab()
+    self.run_frames(10, tq=100, v=20.)  # active hand early in the 1 s hold: it must not cut the hold to 0.3 s
+    out = self.run_frames(OVERRIDE_HOLD_FRAMES - 20, v=20.)
+    self.assertFalse(any(out))
+
+  def test_highway_firm_hand_that_agrees_hands_back(self):
+    # >= 40 kph uses only the agreement rule: a hand at 100 with openpilot agreeing does not extend the hold
+    self.grab()
+    out = self.run_frames(OVERRIDE_HOLD_FRAMES + 5, tq=100, v=100.)
+    self.assertTrue(out[-1])
+
 
 if __name__ == "__main__":
   unittest.main()

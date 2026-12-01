@@ -82,6 +82,24 @@ class TestMk4EndToEnd(unittest.TestCase):
     self.assertEqual(len(steer), 1)
     self.assertEqual((steer[0][21], steer[0][22]), (0x1F, 0x81))
 
+  def _drive(self, kph, tq=0., angle=0., n=1):
+    """n card steps at kph with driver torque tq; openpilot asks to steer at `angle`. Returns lat_active_out per step."""
+    ws = {f"{s}_WHEEL_SPEED": kph for s in ("FRONT_LEFT", "FRONT_RIGHT", "REAR_LEFT", "REAR_RIGHT")}
+    out = []
+    for _ in range(n):
+      self._update(("RX_STEER_RELATED", 0, {"A_RX_STEER_REQUESTED": 1, "B_RX_DRIVER_TORQUE": tq}), ("WHEEL_SPEEDS", 0, ws))
+      self._apply(lat_active=True, angle=angle)
+      out.append(self.CI.CC.lat_active_out)
+    return out
+
+  def test_latch_gets_kph_and_the_commanded_angle(self):
+    # carcontroller wiring of rule 4: speed in kph (100 kph >= 40) and actuators.steeringAngleDeg as the command
+    self._drive(100., n=5)
+    self.assertGreater(self.CI.CS.out.vEgoRaw * 3.6, 90.)
+    self._drive(100., tq=250.)                                    # grab
+    self.assertFalse(any(self._drive(100., tq=70., angle=10., n=300)))  # hand on, openpilot 10 deg away: still the driver's
+    self.assertTrue(self._drive(100., tq=70., n=150)[-1])          # openpilot agrees with the wheel: hold runs out
+
   def test_authority_byte_ramps_like_the_oem_camera(self):
     # routes 1d4 12:18 / 1c8 33:34: 0x3F with 0x81 first, then +4 per 20 ms frame to 0xE5; idle drops straight to 0x81
     cfg = []

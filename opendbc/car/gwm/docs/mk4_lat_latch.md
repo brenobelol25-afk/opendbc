@@ -149,12 +149,15 @@ After a drive, check: remaining request rising edges with |wheel| > 30 deg; time
 ## Re-tuning
 
 Tools (local, not in git): `~/code/opendbc/_routes/_scripts/lat_latch/`; per-drive frame cache
-`~/code/opendbc/_routes/_cache/lat_latch/*.npy` (columns in its README.md). Run from the worktree's opendbc so the replay
-uses the code under test:
+`~/code/opendbc/_routes/_cache/lat_latch/*.npy` (columns in its README.md) plus the commanded angle, blinkers and
+lane-change state per segment in `fable_highway/seg/*.npz`. Run from the worktree's opendbc so the replay uses the code
+under test:
 
     cd ~/code/openpilot.worktrees/mk4-icc/opendbc_repo
-    uv run --frozen python ~/code/opendbc/_routes/_scripts/lat_latch/latch_replay2.py   # old vs shipped latch
-    uv run --frozen python ~/code/opendbc/_routes/_scripts/lat_latch/hwy.py             # >= 40 kph re-grabs / losses
+    uv run --frozen python ~/code/opendbc/_routes/_scripts/lat_latch/claude_round2/check_module_A.py   # shipped module vs harness + metrics
+    uv run --frozen python ~/code/opendbc/_routes/_scripts/lat_latch/claude_round2/replay_mix.py mix   # variants side by side
 
-New drives: extract them into the cache with `latch_replay.py <route_prefix>...` (from `~/code/opendbc`, it writes one
-`.npy` per drive), then rerun the two above.
+New drives: extract them into the cache with `latch_replay.py <route_prefix>...` (from `~/code/opendbc`, one `.npy`
+per drive) and the segment extracts with `fable_highway/extract.py` (see its README), then rerun the two above.
+`latch_replay2.py` / `hwy.py` predate rule 4 (no commanded angle in the `.npy`): they run it with the command equal to
+the wheel, i.e. without rule 4a.
