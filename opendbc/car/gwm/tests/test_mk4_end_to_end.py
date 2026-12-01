@@ -82,6 +82,19 @@ class TestMk4EndToEnd(unittest.TestCase):
     self.assertEqual(len(steer), 1)
     self.assertEqual((steer[0][21], steer[0][22]), (0x1F, 0x81))
 
+  def test_authority_byte_ramps_like_the_oem_camera(self):
+    # routes 1d4 12:18 / 1c8 33:34: 0x3F with 0x81 first, then +4 per 20 ms frame to 0xE5; idle drops straight to 0x81
+    cfg = []
+    for _ in range(80):
+      self._update(("RX_STEER_RELATED", 0, {"A_RX_STEER_REQUESTED": 1}))
+      cfg += [(dat[21], dat[22]) for addr, dat, bus in self._apply(lat_active=True) if addr == 0x12B and bus == 0]
+    self.assertEqual(cfg[0], (0x3F, 0x81))
+    self.assertEqual([c for _, c in cfg[:4]], [0x81, 0x85, 0x89, 0x8D])
+    self.assertEqual(cfg[25], (0x3F, 0xE5))
+    self.assertTrue(all(c == (0x3F, 0xE5) for c in cfg[25:]))
+    idle = [dat for addr, dat, bus in self._apply(lat_active=False) + self._apply(lat_active=False) if addr == 0x12B and bus == 0]
+    self.assertEqual((idle[0][21], idle[0][22]), (0x1F, 0x81))
+
   SCROLL = {BT.accelCruise: "AP_INCREASE_SPEED_COMMAND", BT.decelCruise: "AP_DECREASE_SPEED_COMMAND"}
 
   def _scroll_held(self, button, pattern):

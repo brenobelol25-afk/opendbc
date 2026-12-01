@@ -90,6 +90,8 @@ class CarController(CarControllerBase):
     self.VM = VehicleModel(CP)
     self.lat_latch = Mk4LatLatch()  # MK4: when the angle request is sent (see mk4_lat_latch.py)
     self.lat_active_out = False     # lat_active actually sent last frame (the EPS-fault gate in interface.py reads it)
+    self.steer_cfg = gwmcan.MK4_STEER_CFG_ZERO  # MK4 STEER_CMD authority byte (OEM entry ramp, see gwmcan)
+    self.steer_cmd_active_last = False
     self.regen_brake = False       # MK4: hysteretic REGEN state latch (BRAKE_GAS_STATE only; see MK4_REGEN_*)
     self.brake_mode = False        # MK4: last BRAKE_OR_GAS_REQ was brake (anti-dither; see MK4_BRAKE_*)
     # OEM cluster (0x2AB): latch last good set-speed + follow dashes so the Vmax icon stays solid
@@ -350,12 +352,20 @@ class CarController(CarControllerBase):
         # through, then limit lateral jerk + accel via the vehicle model (Tesla-style). The helper holds the
         # current wheel angle when not lat_active, giving a bumpless hand-back on driver override.
         apply_angle = self.angle_command(actuators.steeringAngleDeg, CS, lat_active)
+        # OEM entry ramp of the authority byte: first request frame at 0x81, then +4 per frame up to 0xE5 (gwmcan)
+        if lat_active:
+          self.steer_cfg = (gwmcan.MK4_STEER_CFG_ZERO if not self.steer_cmd_active_last else
+                            min(gwmcan.MK4_STEER_CFG_FULL, self.steer_cfg + gwmcan.MK4_STEER_CFG_RAMP_STEP))
+        else:
+          self.steer_cfg = gwmcan.MK4_STEER_CFG_ZERO
+        self.steer_cmd_active_last = lat_active
         can_sends.append(gwmcan.create_steer_command_angle(
           self.packer,
           self.CAN,
           camera_stock_values=CS.camera_stock_values,
           apply_angle=apply_angle,
           lat_active=lat_active,
+          angle_cfg=self.steer_cfg,
         ))
         self.apply_angle_last = apply_angle
 

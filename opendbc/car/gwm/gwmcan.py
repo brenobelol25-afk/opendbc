@@ -21,7 +21,18 @@ def next_counter(counter) -> int:
   return (int(counter) + 1) % 15
 
 
-def create_steer_command_angle(packer, CAN: CanBus, camera_stock_values, apply_angle: float, lat_active: bool):
+# EPS_LKAS_ANGLE_CFG (byte 22) is a 0-100 ramp, 0x81 = 0 .. 0xE5 = 100, not a constant paired with 0x3F: the OEM camera
+# starts its LKA with 0x3F/0x81 and raises it +4 per 20 ms frame (0.5 s), and lowers it -6 per frame on exit (routes 1d4
+# 12:18, 1c8 33:34). We used to step 0x81 -> 0xE5. Whether the EPS scales its holding torque with it is unknown (the
+# camera never holds an intermediate value); copying the OEM entry ramp is within what the EPS already accepts, and every
+# hand-back then measures the EPS stiffness across the ramp (docs/mk4_lat_latch.md, "Authority byte"). Panda: unchecked.
+MK4_STEER_CFG_ZERO = 0x81
+MK4_STEER_CFG_FULL = 0xE5
+MK4_STEER_CFG_RAMP_STEP = 4   # per 20 ms STEER_CMD frame, as the OEM camera
+
+
+def create_steer_command_angle(packer, CAN: CanBus, camera_stock_values, apply_angle: float, lat_active: bool,
+                               angle_cfg: int = MK4_STEER_CFG_FULL):
   """MK4: STEER_CMD with 14-bit STEER_REQUEST angle and two independent CRCs.
 
   Encoding (from DBC: factor=0.1, offset=-779.6):
@@ -48,10 +59,9 @@ def create_steer_command_angle(packer, CAN: CanBus, camera_stock_values, apply_a
   # controls were allowed it told the EPS to hold the current angle.
   if lat_active:
     angle_enable = 0x3F  # EPS executes the angle command
-    angle_cfg = 0xE5     # angle-control config paired with 0x3f
   else:
     angle_enable = 0x1F
-    angle_cfg = 0x81
+    angle_cfg = MK4_STEER_CFG_ZERO
 
   values = {
     "BYPASSME_1":             0,

@@ -117,6 +117,15 @@ Every other unmodeled STEER_CMD byte is static; the EPS never yields by itself (
 softens the EPS (Nissan / VW MEB style authority) or is only a start-up ramp; the camera never holds one > 1 frame.
 A parking-lot test protocol is in both READMEs.
 
+Shipped (2026-12-01): the OEM entry ramp itself, the only intermediate values the EPS has been seen to accept. The first
+request frame goes out at 0x81, then +4 per 20 ms frame to 0xE5 (0.5 s); idle drops straight to 0x81 as before
+(`gwmcan.MK4_STEER_CFG_*`, carcontroller). Every hand-back now sweeps the byte while the driver's hand is often still on
+the wheel, which measures the EPS stiffness across the ramp with no extra logging (the byte is in sendcan):
+`uv run python _routes/_scripts/lat_latch/cfg_stiffness.py <route>...` (from ~/code/opendbc). Baseline before the ramp
+(routes 201/202, 100% only): stiffness median 66 torque units per deg (p25 38, p75 110), |wheel - cmd| median 1.1 deg at
+|torque| median 73. If the low bins come out clearly softer, the byte is an authority control (Nissan / VW MEB style)
+and the latch can be replaced by scaling it with driver torque; if not, it is only a start-up ramp.
+
 ## Known costs and risks
 
 - After taking over in a long bend or a roundabout, openpilot only steers again once the wheel is back under 30 deg.
