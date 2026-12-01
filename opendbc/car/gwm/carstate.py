@@ -41,11 +41,7 @@ MK4_STEER_PRESSED_LC_OFF = 85
 # ...held for 0.1 s, like the latch's own debounce: one 100 Hz sample over 110 is no nudge (Fable review: crossings of
 # 110 happen ~5 times a minute with lateral on; 37 of 118 toward a blinker never reached 155).
 MK4_STEER_PRESSED_LC_FRAMES = 10
-# ...only from 45 kph, not DesireHelper's 20 mph: below it a blinker is often a turn, and the hand turning toward it
-# started lane change assist (route 203 7:16, 34 kph, torque 93-152 before a left turn; the nudge condition preceded a
-# turn or stop in 7/22 cases at 32-45 kph, 1/11 at 45-60, 0/12 above 60, fable_drive203). Below 45 kph a lane change
-# still starts at the stock 155 (and the latch trips on it as on any push).
-MK4_LANE_CHANGE_MIN_SPEED = 45 * CV.KPH_TO_MS
+MK4_LANE_CHANGE_MIN_SPEED = 20 * CV.MPH_TO_MS  # DesireHelper LANE_CHANGE_SPEED_MIN: below it the blinker is a turn
 
 
 class CarState(CarStateBase):

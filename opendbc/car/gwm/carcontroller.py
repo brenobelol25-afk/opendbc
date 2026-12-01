@@ -225,7 +225,7 @@ class CarController(CarControllerBase):
     """+1 / -1 while lane change assist is on toward the driver's blinker (controlsd sets CC.left/rightBlinker for any
     lane change state but off: preLaneChange too, i.e. blinker on with lateral active, at most 10 s), at lane change speed
     and with that blind spot clear; else 0 (see MK4_LAT_LC_GRAB)."""
-    if CS.out.vEgo < MK4_LANE_CHANGE_MIN_SPEED:  # the nudge speed in carstate (45 kph)
+    if CS.out.vEgo < MK4_LANE_CHANGE_MIN_SPEED:  # same speed DesireHelper uses
       return 0
     if CS.out.leftBlinker and not CS.out.rightBlinker and CC.leftBlinker and not CS.out.leftBlindspot:
       return 1

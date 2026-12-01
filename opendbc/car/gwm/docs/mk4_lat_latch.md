@@ -32,17 +32,12 @@ the command clips, so a re-grab at 410 deg pulled the wheel back 50-80 deg.
    - < 40 kph: |torque| > 80 keeps at least 0.3 s of hold.
 
 5. **Lane change** (driver's choice, 2026-12-01: the nudge toward the blinker makes openpilot change lanes): with one
-   blinker on at >= 45 kph, carstate counts torque toward it held > 110 for 0.1 s as `steeringPressed` (off < 85;
+   blinker on at >= 20 mph, carstate counts torque toward it held > 110 for 0.1 s as `steeringPressed` (off < 85;
    otherwise 155 / 120), so lane change assist starts before the latch would trip at 130; and while lane change assist
    is on toward that blinker (CC.left/rightBlinker: any state but off, i.e. preLaneChange too, blinker on with lateral
-   active, at most 10 s), >= 45 kph and that blind spot clear, torque toward it does not trip the override below 220
+   active, at most 10 s), >= 20 mph and that blind spot clear, torque toward it does not trip the override below 220
    (nudges peaked 139-205). Torque against the blinker trips as usual. After a change with the blinker still on the
    state returns to preLaneChange, so a hand still pushing that way can start a second change.
-   45 kph, not DesireHelper's 20 mph (first drives, 203/204): at 34 kph a left blinker for an intersection turn plus
-   the hand turning toward it (93-152) started lane change assist and the driver had to push back (203 7:16); in all
-   drives the nudge condition preceded a turn or stop in 7/22 cases at 32-45 kph, 1/11 at 45-60, 0/12 above 60
-   (`fable_drive203/lc_census.py`). Between 20 mph and 45 kph a lane change still starts at the stock 155, and the
-   latch trips on it like on any push.
 The latch runs while disengaged too, so a turn the driver made just before engaging (or before a stop) stays theirs
 until handed back. A turn openpilot is steering by itself is never dropped.
 
