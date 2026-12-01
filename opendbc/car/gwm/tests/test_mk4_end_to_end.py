@@ -111,9 +111,14 @@ class TestMk4EndToEnd(unittest.TestCase):
       return ret
     for _ in range(5):
       step(0., True, True)
-    # carstate: a 120 nudge toward the left blinker is steeringPressed (DesireHelper starts the change); not against it
-    self.assertTrue(step(120., True, True).steeringPressed)
-    self.assertFalse(step(-120., True, True).steeringPressed)
+    # carstate: a 120 nudge toward the left blinker held 0.1 s is steeringPressed (DesireHelper starts the change);
+    # a one-frame blip is not (Fable review), and neither is the same torque against the blinker
+    self.assertFalse(step(120., True, True).steeringPressed)
+    step(0., True, True)
+    self.assertTrue([step(120., True, True).steeringPressed for _ in range(10)][-1])
+    for _ in range(3):
+      step(0., True, True)
+    self.assertFalse(any(step(-120., True, True).steeringPressed for _ in range(12)))
     # carcontroller: a sustained 180 nudge does not hand the wheel to the driver while the lane change is on
     for _ in range(100):
       step(180., True, True)
@@ -145,6 +150,14 @@ class TestMk4EndToEnd(unittest.TestCase):
       self._update(("RX_STEER_RELATED", 0, {"A_RX_STEER_REQUESTED": 1}))
       cfg += [dat[22] for addr, dat, bus in self._apply(lat_active=True) if addr == 0x12B and bus == 0]
     self.assertGreater(cfg[-1], 0x81)
+
+  def test_authority_byte_ramp_does_not_stall_on_an_a_rx_dip(self):
+    cfg = []
+    for rx in [1] * 6 + [2] * 6 + [1] * 60:
+      self._update(("RX_STEER_RELATED", 0, {"A_RX_STEER_REQUESTED": rx}))
+      cfg += [dat[22] for addr, dat, bus in self._apply(lat_active=True) if addr == 0x12B and bus == 0]
+    self.assertTrue(all(b > a for a, b in zip(cfg[1:], cfg[2:], strict=False) if b < 0xE5))  # strictly rising once started
+    self.assertEqual(cfg[-1], 0xE5)
 
   def test_authority_byte_ramps_like_the_oem_camera(self):
     # routes 1d4 12:18 / 1c8 33:34: 0x3F with 0x81 first, then +4 per 20 ms frame to 0xE5; idle drops straight to 0x81

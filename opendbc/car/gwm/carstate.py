@@ -38,6 +38,9 @@ MK4_STEER_PRESSED_OFF = 120
 # (130) had already handed the wheel to the driver: 23 of 51 blinker episodes never started (fable_round2/lca.out).
 MK4_STEER_PRESSED_LC_ON = 110
 MK4_STEER_PRESSED_LC_OFF = 85
+# ...held for 0.1 s, like the latch's own debounce: one 100 Hz sample over 110 is no nudge (Fable review: crossings of
+# 110 happen ~5 times a minute with lateral on; 37 of 118 toward a blinker never reached 155).
+MK4_STEER_PRESSED_LC_FRAMES = 10
 MK4_LANE_CHANGE_MIN_SPEED = 20 * CV.MPH_TO_MS  # DesireHelper LANE_CHANGE_SPEED_MIN: below it the blinker is a turn
 
 
@@ -59,6 +62,7 @@ class CarState(CarStateBase):
     self.prev_activation_lever_pulled = False
     self.main_on = False
     self.steer_pressed_latched = False  # MK4 hysteresis for steeringPressed
+    self.lc_nudge_frames = 0            # MK4 frames of torque > 110 toward the blinker (lane change nudge debounce)
 
     # MK4 own-cruise (pcmCruise=False) button/engage state (see update()).
     self.prev_enable_gesture = False
@@ -176,11 +180,11 @@ class CarState(CarStateBase):
       tq = abs(ret.steeringTorque)
       blinker_dir = int(ret.leftBlinker) - int(ret.rightBlinker)  # +1 left, -1 right (torque + = left)
       nudge = blinker_dir != 0 and ret.steeringTorque * blinker_dir > 0 and ret.vEgo >= MK4_LANE_CHANGE_MIN_SPEED
-      on, off = (MK4_STEER_PRESSED_LC_ON, MK4_STEER_PRESSED_LC_OFF) if nudge else (MK4_STEER_PRESSED_ON, MK4_STEER_PRESSED_OFF)
+      self.lc_nudge_frames = self.lc_nudge_frames + 1 if nudge and tq > MK4_STEER_PRESSED_LC_ON else 0
       if self.steer_pressed_latched:
-        self.steer_pressed_latched = tq > off
+        self.steer_pressed_latched = tq > (MK4_STEER_PRESSED_LC_OFF if nudge else MK4_STEER_PRESSED_OFF)
       else:
-        self.steer_pressed_latched = tq > on
+        self.steer_pressed_latched = tq > MK4_STEER_PRESSED_ON or self.lc_nudge_frames >= MK4_STEER_PRESSED_LC_FRAMES
       ret.steeringPressed = self.steer_pressed_latched
     else:
       ret.steeringPressed = abs(ret.steeringTorque) > 50

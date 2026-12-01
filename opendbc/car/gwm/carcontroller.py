@@ -222,8 +222,9 @@ class CarController(CarControllerBase):
 
   @staticmethod
   def lane_change_dir(CC, CS) -> int:
-    """+1 / -1 while openpilot's lane change is on toward the driver's blinker (controlsd sets CC.left/rightBlinker from
-    the lane change state), at lane change speed and with that blind spot clear; else 0 (see MK4_LAT_LC_GRAB)."""
+    """+1 / -1 while lane change assist is on toward the driver's blinker (controlsd sets CC.left/rightBlinker for any
+    lane change state but off: preLaneChange too, i.e. blinker on with lateral active, at most 10 s), at lane change speed
+    and with that blind spot clear; else 0 (see MK4_LAT_LC_GRAB)."""
     if CS.out.vEgo < MK4_LANE_CHANGE_MIN_SPEED:  # same speed DesireHelper uses
       return 0
     if CS.out.leftBlinker and not CS.out.rightBlinker and CC.leftBlinker and not CS.out.leftBlindspot:
@@ -366,12 +367,13 @@ class CarController(CarControllerBase):
         # current wheel angle when not lat_active, giving a bumpless hand-back on driver override.
         apply_angle = self.angle_command(actuators.steeringAngleDeg, CS, lat_active)
         # OEM entry ramp of the authority byte: request at 0x81 until the EPS reports it obeys (A_RX = 1), then +4 per
-        # frame up to 0xE5 (gwmcan). The camera held 3F/81 for 4 frames waiting for A_RX (route 1d4--12).
+        # frame up to 0xE5 (gwmcan). The camera held 3F/81 for 4 frames waiting for A_RX (route 1d4--12). Once started
+        # the ramp never stalls: an A_RX dip mid-ramp must not park the byte at a value the EPS was never seen to hold.
         if lat_active:
           eps_obeying = int(CS.eps_stock_values.get("A_RX_STEER_REQUESTED", 1)) == 1
           if not self.steer_cmd_active_last:
             self.steer_cfg = gwmcan.MK4_STEER_CFG_ZERO
-          elif eps_obeying:
+          elif eps_obeying or self.steer_cfg > gwmcan.MK4_STEER_CFG_ZERO:
             self.steer_cfg = min(gwmcan.MK4_STEER_CFG_FULL, self.steer_cfg + gwmcan.MK4_STEER_CFG_RAMP_STEP)
         else:
           self.steer_cfg = gwmcan.MK4_STEER_CFG_ZERO
