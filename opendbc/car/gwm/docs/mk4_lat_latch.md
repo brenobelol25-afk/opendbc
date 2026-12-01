@@ -25,6 +25,11 @@ the command clips, so a re-grab at 410 deg pulled the wheel back 50-80 deg.
    mid-turn).
 3. **Hand back by position**: after the hold, openpilot steers again only once the wheel is near center and still:
    |wheel| <= 30 deg and |wheel rate| <= 30 deg/s (rate over 0.1 s of measured angle). Any speed.
+5. **Lane change** (driver's choice, 2026-12-01: the nudge toward the blinker makes openpilot change lanes): with one
+   blinker on, carstate counts torque toward it as `steeringPressed` from 110 (off < 85) instead of 155, so lane change
+   assist starts before the latch would trip at 130; and while openpilot's lane change is on toward that blinker
+   (CC.left/rightBlinker from the lane change state, >= 20 mph, that blind spot clear) torque toward the new lane does
+   not trip the override below 250 (nudges peaked 139-203). Torque against the blinker trips as usual.
 4. **Hand still working** (added after the highway analysis below; both conditions need the hand, so a released wheel
    comes back exactly as in 1-3):
    - >= 40 kph: |torque| > 60 and |commanded angle - wheel| > 3 deg refreshes the full hold;
@@ -106,7 +111,7 @@ Round-2 proposals (`fable_round2/`, `neon_round2/`, combinations in `claude_roun
 
 The agreement rule below 40 kph cost 7.5% of city lateral (3.5% hands-off, waits up to 7.5 s): 3 deg is model jitter
 there. Rule 4 only lengthens holds (mid-corner re-grabs stay 0; at corners the hand-back is later in 38%, p90 +1.25 s).
-The < 40 kph fights are not classified yet. Lane change nudge inversion: open, pending the driver's decision.
+The < 40 kph fights are not classified yet. Lane change nudge inversion: fixed by rule 5.
 
 ## Authority byte (open, needs a drive)
 

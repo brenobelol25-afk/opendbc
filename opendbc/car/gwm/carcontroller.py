@@ -29,6 +29,7 @@ MK4_HANDS_ON_TORQUE_MAX = 170  # cap: strong hands-on, still below the driver's 
 MK4_HANDS_ON_ANGLE_GAIN = 8    # extra spoofed torque per deg of |apply_angle| (mimics MK3's dynamic scaling)
 
 # MK4 lat_active (driver override hold, wheel handed back near center): see mk4_lat_latch.py
+MK4_LANE_CHANGE_MIN_SPEED = 20 * CV.MPH_TO_MS  # DesireHelper LANE_CHANGE_SPEED_MIN
 # MK4 HUD: below this speed controlsd drops latActive (standstill), but the LKAS icon stays on while engaged.
 MK4_HUD_STANDSTILL_SPEED = 0.5  # m/s (controlsd standstill gate is 0.3)
 # Cluster follow dashes from the driving personality (True) or the camera's own (False, ICC icon test).
@@ -219,6 +220,18 @@ class CarController(CarControllerBase):
   def return_wait(self) -> bool:
     return self.lat_latch.return_wait
 
+  @staticmethod
+  def lane_change_dir(CC, CS) -> int:
+    """+1 / -1 while openpilot's lane change is on toward the driver's blinker (controlsd sets CC.left/rightBlinker from
+    the lane change state), at lane change speed and with that blind spot clear; else 0 (see MK4_LAT_LC_GRAB)."""
+    if CS.out.vEgoRaw < MK4_LANE_CHANGE_MIN_SPEED:
+      return 0
+    if CS.out.leftBlinker and not CS.out.rightBlinker and CC.leftBlinker and not CS.out.leftBlindspot:
+      return 1
+    if CS.out.rightBlinker and not CS.out.leftBlinker and CC.rightBlinker and not CS.out.rightBlindspot:
+      return -1
+    return 0
+
   def angle_command(self, target_angle: float, CS, lat_active: bool) -> float:
     """Angle path: MK4 low-pass, the clamp around the measured wheel, then the VM jerk/accel limits and the MK4
     low-speed rate cap. The clamp acts on the target, before the rate limits: applied after them, a band change
@@ -326,7 +339,7 @@ class CarController(CarControllerBase):
     actuators = CC.actuators
     if self.is_mk4:
       lat_active = self.lat_latch.update(CC.latActive, CS.out.steeringTorque, CS.out.steeringAngleDeg,
-                                         actuators.steeringAngleDeg, CS.out.vEgoRaw * CV.MS_TO_KPH)
+                                         actuators.steeringAngleDeg, CS.out.vEgoRaw * CV.MS_TO_KPH, self.lane_change_dir(CC, CS))
 
       camera_deactivated = CS.acc_stock_raw is not None and (CS.acc_stock_raw[18] & 0x38) == 0x08
       camera_exit_flag = CS.acc_stock_raw is not None and bool(CS.acc_stock_raw[17] & 0x04)

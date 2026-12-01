@@ -33,6 +33,11 @@ MK4_SCROLL_DEBOUNCE = 15  # frames (100 Hz)
 # (hand the wheel back), interface MK4_GRAB_TORQUE 80 (no EPS fault while the driver is steering).
 MK4_STEER_PRESSED_ON = 155
 MK4_STEER_PRESSED_OFF = 120
+# Lane change nudge: with one blinker on, torque toward it counts as pressed from 110 (off < 85). Lane change assist
+# (DesireHelper) starts on steeringPressed in the blinker direction, and at 155 it came after the carcontroller latch
+# (130) had already handed the wheel to the driver: 23 of 51 blinker episodes never started (fable_round2/lca.out).
+MK4_STEER_PRESSED_LC_ON = 110
+MK4_STEER_PRESSED_LC_OFF = 85
 
 
 class CarState(CarStateBase):
@@ -151,6 +156,9 @@ class CarState(CarStateBase):
       ret.steerFaultTemporary = self.steer_fault_temporary_counter > 100
     ret.steerFaultPermanent = False
 
+    # before steeringPressed: the lane change nudge threshold depends on the blinker
+    ret.leftBlinker, ret.rightBlinker = self.update_blinker_from_lamp(50, cp.vl["LIGHTS"]["LEFT_TURN_SIGNAL"],
+                                                                      cp.vl["LIGHTS"]["RIGHT_TURN_SIGNAL"])
     ret.steeringTorque = cp.vl["RX_STEER_RELATED"]["B_RX_DRIVER_TORQUE"]
     if self.CP.carFingerprint == CAR.GWM_HAVAL_H6_MK4:
       # B_RX_EPS_TORQUE bytes are static on MK4 (always reads 0); use driver torque as proxy
@@ -165,10 +173,13 @@ class CarState(CarStateBase):
     #     angle command path. Tuned for fully hands-off driving (clean takeovers), not "rest a hand".
     if self.CP.carFingerprint == CAR.GWM_HAVAL_H6_MK4:
       tq = abs(ret.steeringTorque)
+      blinker_dir = int(ret.leftBlinker) - int(ret.rightBlinker)  # +1 left, -1 right (torque + = left)
+      nudge = blinker_dir != 0 and ret.steeringTorque * blinker_dir > 0
+      on, off = (MK4_STEER_PRESSED_LC_ON, MK4_STEER_PRESSED_LC_OFF) if nudge else (MK4_STEER_PRESSED_ON, MK4_STEER_PRESSED_OFF)
       if self.steer_pressed_latched:
-        self.steer_pressed_latched = tq > MK4_STEER_PRESSED_OFF
+        self.steer_pressed_latched = tq > off
       else:
-        self.steer_pressed_latched = tq > MK4_STEER_PRESSED_ON
+        self.steer_pressed_latched = tq > on
       ret.steeringPressed = self.steer_pressed_latched
     else:
       ret.steeringPressed = abs(ret.steeringTorque) > 50
@@ -178,8 +189,6 @@ class CarState(CarStateBase):
                         cp.vl["DOOR_DRIVER"]["DOOR_REAR_LEFT_OPEN"],
                         cp.vl["DOOR_DRIVER"]["DOOR_DRIVER_OPEN"]])
     ret.seatbeltUnlatched = bool(cp.vl["SEATBELT"]["SEAT_BELT_DRIVER_STATE"])
-    ret.leftBlinker, ret.rightBlinker = self.update_blinker_from_lamp(50, cp.vl["LIGHTS"]["LEFT_TURN_SIGNAL"],
-                                                                      cp.vl["LIGHTS"]["RIGHT_TURN_SIGNAL"])
     ret.leftBlindspot = bool(cp.vl["RADAR_BEHIND"]["BSM_LEFT"] > 0)
     ret.rightBlindspot = bool(cp.vl["RADAR_BEHIND"]["BSM_RIGHT"] > 0)
 

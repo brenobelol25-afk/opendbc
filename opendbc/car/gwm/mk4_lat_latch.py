@@ -52,6 +52,12 @@ MK4_LAT_AGREE_DEG = 3.
 MK4_LAT_ACTIVE_HAND_TORQUE = 80
 MK4_LAT_ACTIVE_HAND_FRAMES = 30
 
+# Lane change: with openpilot's lane change under way (blinker + lane change assist active toward it, >= 32 kph, no car
+# in that blind spot; carcontroller decides), torque toward the new lane is the driver's nudge, not a takeover: it does
+# not trip the override below MK4_LAT_LC_GRAB, so openpilot makes the change. The nudges seen peak at 139-203 (median
+# ~165, fable_round2/lca.out), above the 170 instant trip half the time. Torque against the blinker trips as usual.
+MK4_LAT_LC_GRAB = 250
+
 
 class Mk4LatLatch:
   def __init__(self):
@@ -61,14 +67,17 @@ class Mk4LatLatch:
     self.return_wait = False   # hold over, waiting for the wheel back near center (gwmLatState wheelReturning)
     self.angles: deque[float] = deque(maxlen=MK4_LAT_RATE_FRAMES + 1)
 
-  def update(self, lat_request: bool, driver_torque: float, wheel_deg: float, cmd_deg: float, v_kph: float) -> bool:
+  def update(self, lat_request: bool, driver_torque: float, wheel_deg: float, cmd_deg: float, v_kph: float,
+             lane_change_dir: int = 0) -> bool:
     """True when the carcontroller should send the angle request this frame (called at 100 Hz). cmd_deg is the angle
-    openpilot asks for (CC.actuators.steeringAngleDeg)."""
+    openpilot asks for (CC.actuators.steeringAngleDeg); lane_change_dir +1 left / -1 right while its lane change is on."""
     tq = abs(driver_torque)
     self.angles.append(wheel_deg)
     rate = (wheel_deg - self.angles[0]) / (DT_CTRL * (len(self.angles) - 1)) if len(self.angles) > 1 else 0.
 
-    if tq > OVERRIDE_INSTANT_TORQUE:
+    if lane_change_dir != 0 and driver_torque * lane_change_dir > 0:
+      self.override_counter = OVERRIDE_FRAMES if tq > MK4_LAT_LC_GRAB else max(0, self.override_counter - 1)
+    elif tq > OVERRIDE_INSTANT_TORQUE:
       self.override_counter = OVERRIDE_FRAMES
     elif tq > OVERRIDE_TORQUE:
       self.override_counter = min(OVERRIDE_FRAMES, self.override_counter + 1)

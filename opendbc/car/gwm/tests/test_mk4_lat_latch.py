@@ -2,7 +2,7 @@
 handed back near center and still."""
 import unittest
 
-from opendbc.car.gwm.mk4_lat_latch import Mk4LatLatch, MK4_LAT_ACTIVE_HAND_FRAMES, MK4_LAT_RETURN_DEG, OVERRIDE_HOLD_FRAMES
+from opendbc.car.gwm.mk4_lat_latch import Mk4LatLatch, MK4_LAT_ACTIVE_HAND_FRAMES, MK4_LAT_LC_GRAB, MK4_LAT_RETURN_DEG, OVERRIDE_HOLD_FRAMES
 
 
 class TestMk4LatLatch(unittest.TestCase):
@@ -10,12 +10,12 @@ class TestMk4LatLatch(unittest.TestCase):
     self.L = Mk4LatLatch()
     self.wheel = 0.
 
-  def run_frames(self, n, tq=0., rate=0., req=True, cmd=None, v=20.):
+  def run_frames(self, n, tq=0., rate=0., req=True, cmd=None, v=20., lc=0):
     """n frames at 100 Hz; rate in deg/s moves the wheel; cmd = openpilot's angle (default: agrees with the wheel)."""
     out = []
     for _ in range(n):
       self.wheel += rate * 0.01
-      out.append(self.L.update(req, tq, self.wheel, self.wheel if cmd is None else cmd, v))
+      out.append(self.L.update(req, tq, self.wheel, self.wheel if cmd is None else cmd, v, lc))
     return out
 
   def grab(self):
@@ -111,6 +111,20 @@ class TestMk4LatLatch(unittest.TestCase):
     self.grab()
     out = self.run_frames(OVERRIDE_HOLD_FRAMES + 5, tq=100, v=100.)
     self.assertTrue(out[-1])
+
+
+  def test_lane_change_nudge_toward_the_blinker_is_not_a_takeover(self):
+    # left lane change under way: a 180 push to the left (torque + = left) is the nudge, openpilot keeps steering
+    self.assertTrue(all(self.run_frames(100, tq=180., v=80., lc=1)))
+    self.assertFalse(self.L.override_active)
+
+  def test_lane_change_hard_grab_still_takes_over(self):
+    self.run_frames(1, tq=MK4_LAT_LC_GRAB + 10, v=80., lc=1)
+    self.assertTrue(self.L.override_active)
+
+  def test_lane_change_push_against_the_blinker_takes_over(self):
+    self.run_frames(20, tq=-140., v=80., lc=1)
+    self.assertTrue(self.L.override_active)
 
 
 if __name__ == "__main__":

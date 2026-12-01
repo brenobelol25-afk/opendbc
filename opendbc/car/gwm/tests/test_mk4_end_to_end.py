@@ -46,10 +46,11 @@ class TestMk4EndToEnd(unittest.TestCase):
       frames.append(self.packer.make_can_msg(name, bus, values))
     return self.CI.update([(self.t, frames)])
 
-  def _apply(self, lat_active=False, angle=0.0, enabled=None):
+  def _apply(self, lat_active=False, angle=0.0, enabled=None, left_blinker=False):
     CC = structs.CarControl.new_message()
     CC.enabled = lat_active if enabled is None else enabled
     CC.latActive = lat_active
+    CC.leftBlinker = left_blinker  # controlsd: openpilot's lane change state toward the left
     CC.actuators.steeringAngleDeg = angle
     return self.CI.apply(CC.as_reader(), self.t)[1]  # card hands the carcontroller a reader (sm['carControl'])
 
@@ -99,6 +100,27 @@ class TestMk4EndToEnd(unittest.TestCase):
     self._drive(100., tq=250.)                                    # grab
     self.assertFalse(any(self._drive(100., tq=70., angle=10., n=300)))  # hand on, openpilot 10 deg away: still the driver's
     self.assertTrue(self._drive(100., tq=70., n=150)[-1])          # openpilot agrees with the wheel: hold runs out
+
+  def test_lane_change_nudge_starts_the_change_and_keeps_openpilot_steering(self):
+    ws = {f"{s}_WHEEL_SPEED": 80. for s in ("FRONT_LEFT", "FRONT_RIGHT", "REAR_LEFT", "REAR_RIGHT")}
+    def step(tq, blink, lc):
+      ret = self._update(("RX_STEER_RELATED", 0, {"A_RX_STEER_REQUESTED": 1, "B_RX_DRIVER_TORQUE": tq}), ("WHEEL_SPEEDS", 0, ws),
+                         ("LIGHTS", 0, {"LEFT_TURN_SIGNAL": int(blink)}))
+      self._apply(lat_active=True, left_blinker=lc)
+      return ret
+    for _ in range(5):
+      step(0., True, True)
+    # carstate: a 120 nudge toward the left blinker is steeringPressed (DesireHelper starts the change); not against it
+    self.assertTrue(step(120., True, True).steeringPressed)
+    self.assertFalse(step(-120., True, True).steeringPressed)
+    # carcontroller: a sustained 180 nudge does not hand the wheel to the driver while the lane change is on
+    for _ in range(100):
+      step(180., True, True)
+    self.assertTrue(self.CI.CC.lat_active_out)
+    # without openpilot's lane change (blinker only, assist not on), the same push is a takeover
+    for _ in range(20):
+      step(180., True, False)
+    self.assertFalse(self.CI.CC.lat_active_out)
 
   def test_authority_byte_waits_for_the_eps_before_ramping(self):
     # the OEM camera holds 3F/81 until A_RX = 1 (route 1d4--12: 4 frames)
