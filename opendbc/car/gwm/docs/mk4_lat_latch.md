@@ -117,14 +117,22 @@ Every other unmodeled STEER_CMD byte is static; the EPS never yields by itself (
 softens the EPS (Nissan / VW MEB style authority) or is only a start-up ramp; the camera never holds one > 1 frame.
 A parking-lot test protocol is in both READMEs.
 
-Shipped (2026-12-01): the OEM entry ramp itself, the only intermediate values the EPS has been seen to accept. The first
-request frame goes out at 0x81, then +4 per 20 ms frame to 0xE5 (0.5 s); idle drops straight to 0x81 as before
-(`gwmcan.MK4_STEER_CFG_*`, carcontroller). Every hand-back now sweeps the byte while the driver's hand is often still on
-the wheel, which measures the EPS stiffness across the ramp with no extra logging (the byte is in sendcan):
-`uv run python _routes/_scripts/lat_latch/cfg_stiffness.py <route>...` (from ~/code/opendbc). Baseline before the ramp
-(routes 201/202, 100% only): stiffness median 66 torque units per deg (p25 38, p75 110), |wheel - cmd| median 1.1 deg at
-|torque| median 73. If the low bins come out clearly softer, the byte is an authority control (Nissan / VW MEB style)
-and the latch can be replaced by scaling it with driver torque; if not, it is only a start-up ramp.
+Shipped (2026-12-01): the OEM entry ramp itself, the only intermediate values the EPS has been seen to accept. The request
+starts at 0x81 and stays there until the EPS reports it obeys (A_RX = 1; the camera waited 4 frames on route 1d4--12),
+then +4 per 20 ms frame to 0xE5 (0.5 s); idle drops straight to 0x81 as before (`gwmcan.MK4_STEER_CFG_*`, carcontroller).
+
+Measuring it (no extra logging, the byte is in sendcan): `uv run python _routes/_scripts/lat_latch/cfg_stiffness.py
+<drives before and after>` (from ~/code/opendbc). Stiffness = |torque| / |wheel - command| with the driver pushing
+against the command and A_RX = 1, per time-since-hand-back bin. It must be compared bin by bin, ramp drives against
+constant-0xE5 drives: right after any hand-back the EPS is still settling and reads soft even at 100% (Neon review).
+Baseline (routes 201/202, constant 0xE5), p50 torque units per deg: 0-0.1 s 30, 0.1-0.2 s 26, 0.2-0.3 s 34, 0.3-0.4 s 32,
+0.4-0.5 s 39, 0.5-1 s 43, > 1 s 73 (~450-650 samples per early bin). Clearly lower early bins on ramp drives = the byte
+scales authority (then: Nissan / VW MEB style, scale it with driver torque instead of the on/off latch); same = start-up
+ramp only. Expect ~300 hand-backs/h, enough in 1-2 drives.
+
+Risk if it does scale authority: for 0.5 s after each hand-back openpilot steers with reduced authority; in a highway
+curve handed back near 30 deg the wheel may unwind a little before the ramp completes (Neon: ~0.1-0.25 m). The OEM LKA
+does the same on every intervention; watch for it on the drive.
 
 ## Known costs and risks
 

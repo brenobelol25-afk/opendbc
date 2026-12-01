@@ -100,6 +100,18 @@ class TestMk4EndToEnd(unittest.TestCase):
     self.assertFalse(any(self._drive(100., tq=70., angle=10., n=300)))  # hand on, openpilot 10 deg away: still the driver's
     self.assertTrue(self._drive(100., tq=70., n=150)[-1])          # openpilot agrees with the wheel: hold runs out
 
+  def test_authority_byte_waits_for_the_eps_before_ramping(self):
+    # the OEM camera holds 3F/81 until A_RX = 1 (route 1d4--12: 4 frames)
+    cfg = []
+    for _ in range(10):
+      self._update(("RX_STEER_RELATED", 0, {"A_RX_STEER_REQUESTED": 2}))
+      cfg += [dat[22] for addr, dat, bus in self._apply(lat_active=True) if addr == 0x12B and bus == 0]
+    self.assertTrue(all(c == 0x81 for c in cfg))
+    for _ in range(4):
+      self._update(("RX_STEER_RELATED", 0, {"A_RX_STEER_REQUESTED": 1}))
+      cfg += [dat[22] for addr, dat, bus in self._apply(lat_active=True) if addr == 0x12B and bus == 0]
+    self.assertGreater(cfg[-1], 0x81)
+
   def test_authority_byte_ramps_like_the_oem_camera(self):
     # routes 1d4 12:18 / 1c8 33:34: 0x3F with 0x81 first, then +4 per 20 ms frame to 0xE5; idle drops straight to 0x81
     cfg = []

@@ -352,10 +352,14 @@ class CarController(CarControllerBase):
         # through, then limit lateral jerk + accel via the vehicle model (Tesla-style). The helper holds the
         # current wheel angle when not lat_active, giving a bumpless hand-back on driver override.
         apply_angle = self.angle_command(actuators.steeringAngleDeg, CS, lat_active)
-        # OEM entry ramp of the authority byte: first request frame at 0x81, then +4 per frame up to 0xE5 (gwmcan)
+        # OEM entry ramp of the authority byte: request at 0x81 until the EPS reports it obeys (A_RX = 1), then +4 per
+        # frame up to 0xE5 (gwmcan). The camera held 3F/81 for 4 frames waiting for A_RX (route 1d4--12).
         if lat_active:
-          self.steer_cfg = (gwmcan.MK4_STEER_CFG_ZERO if not self.steer_cmd_active_last else
-                            min(gwmcan.MK4_STEER_CFG_FULL, self.steer_cfg + gwmcan.MK4_STEER_CFG_RAMP_STEP))
+          eps_obeying = int(CS.eps_stock_values.get("A_RX_STEER_REQUESTED", 1)) == 1
+          if not self.steer_cmd_active_last:
+            self.steer_cfg = gwmcan.MK4_STEER_CFG_ZERO
+          elif eps_obeying:
+            self.steer_cfg = min(gwmcan.MK4_STEER_CFG_FULL, self.steer_cfg + gwmcan.MK4_STEER_CFG_RAMP_STEP)
         else:
           self.steer_cfg = gwmcan.MK4_STEER_CFG_ZERO
         self.steer_cmd_active_last = lat_active
