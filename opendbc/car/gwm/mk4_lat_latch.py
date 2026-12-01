@@ -54,9 +54,11 @@ MK4_LAT_ACTIVE_HAND_FRAMES = 30
 
 # Lane change: with openpilot's lane change under way (blinker + lane change assist active toward it, >= 32 kph, no car
 # in that blind spot; carcontroller decides), torque toward the new lane is the driver's nudge, not a takeover: it does
-# not trip the override below MK4_LAT_LC_GRAB, so openpilot makes the change. The nudges seen peak at 139-203 (median
-# ~165, fable_round2/lca.out), above the 170 instant trip half the time. Torque against the blinker trips as usual.
-MK4_LAT_LC_GRAB = 250
+# not trip the override below MK4_LAT_LC_GRAB, so openpilot makes the change. The nudges seen peak at 139-205 (median
+# ~165, fable_round2/lca.out; 42 highway blinker takeovers, max 205), above the 170 instant trip half the time. 220 keeps
+# a firm grab a takeover (blinker left on after the change, an exit the model does not take; Neon review: at 250 only
+# 1.5% of all takeovers would have tripped). Torque against the blinker trips as usual.
+MK4_LAT_LC_GRAB = 220
 
 
 class Mk4LatLatch:

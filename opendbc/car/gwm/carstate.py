@@ -38,6 +38,7 @@ MK4_STEER_PRESSED_OFF = 120
 # (130) had already handed the wheel to the driver: 23 of 51 blinker episodes never started (fable_round2/lca.out).
 MK4_STEER_PRESSED_LC_ON = 110
 MK4_STEER_PRESSED_LC_OFF = 85
+MK4_LANE_CHANGE_MIN_SPEED = 20 * CV.MPH_TO_MS  # DesireHelper LANE_CHANGE_SPEED_MIN: below it the blinker is a turn
 
 
 class CarState(CarStateBase):
@@ -174,7 +175,7 @@ class CarState(CarStateBase):
     if self.CP.carFingerprint == CAR.GWM_HAVAL_H6_MK4:
       tq = abs(ret.steeringTorque)
       blinker_dir = int(ret.leftBlinker) - int(ret.rightBlinker)  # +1 left, -1 right (torque + = left)
-      nudge = blinker_dir != 0 and ret.steeringTorque * blinker_dir > 0
+      nudge = blinker_dir != 0 and ret.steeringTorque * blinker_dir > 0 and ret.vEgo >= MK4_LANE_CHANGE_MIN_SPEED
       on, off = (MK4_STEER_PRESSED_LC_ON, MK4_STEER_PRESSED_LC_OFF) if nudge else (MK4_STEER_PRESSED_ON, MK4_STEER_PRESSED_OFF)
       if self.steer_pressed_latched:
         self.steer_pressed_latched = tq > off

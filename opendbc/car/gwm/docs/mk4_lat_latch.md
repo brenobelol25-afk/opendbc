@@ -25,16 +25,16 @@ the command clips, so a re-grab at 410 deg pulled the wheel back 50-80 deg.
    mid-turn).
 3. **Hand back by position**: after the hold, openpilot steers again only once the wheel is near center and still:
    |wheel| <= 30 deg and |wheel rate| <= 30 deg/s (rate over 0.1 s of measured angle). Any speed.
-5. **Lane change** (driver's choice, 2026-12-01: the nudge toward the blinker makes openpilot change lanes): with one
-   blinker on, carstate counts torque toward it as `steeringPressed` from 110 (off < 85) instead of 155, so lane change
-   assist starts before the latch would trip at 130; and while openpilot's lane change is on toward that blinker
-   (CC.left/rightBlinker from the lane change state, >= 20 mph, that blind spot clear) torque toward the new lane does
-   not trip the override below 250 (nudges peaked 139-203). Torque against the blinker trips as usual.
 4. **Hand still working** (added after the highway analysis below; both conditions need the hand, so a released wheel
    comes back exactly as in 1-3):
    - >= 40 kph: |torque| > 60 and |commanded angle - wheel| > 3 deg refreshes the full hold;
    - < 40 kph: |torque| > 80 keeps at least 0.3 s of hold.
 
+5. **Lane change** (driver's choice, 2026-12-01: the nudge toward the blinker makes openpilot change lanes): with one
+   blinker on, carstate counts torque toward it as `steeringPressed` from 110 (off < 85) instead of 155 at >= 20 mph, so lane change
+   assist starts before the latch would trip at 130; and while openpilot's lane change is on toward that blinker
+   (CC.left/rightBlinker from the lane change state, >= 20 mph, that blind spot clear) torque toward the new lane does
+   not trip the override below 220 (nudges peaked 139-205). Torque against the blinker trips as usual.
 The latch runs while disengaged too, so a turn the driver made just before engaging (or before a stop) stays theirs
 until handed back. A turn openpilot is steering by itself is never dropped.
 

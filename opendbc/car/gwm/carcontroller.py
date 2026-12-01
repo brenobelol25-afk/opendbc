@@ -6,6 +6,7 @@ from opendbc.car.lateral import apply_meas_steer_torque_limits, apply_steer_angl
 from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.vehicle_model import VehicleModel
 from opendbc.car.gwm import gwmcan
+from opendbc.car.gwm.carstate import MK4_LANE_CHANGE_MIN_SPEED
 from opendbc.car.gwm.mk4_lat_latch import Mk4LatLatch
 from opendbc.car.gwm.values import CarControllerParams, CAR
 
@@ -29,7 +30,6 @@ MK4_HANDS_ON_TORQUE_MAX = 170  # cap: strong hands-on, still below the driver's 
 MK4_HANDS_ON_ANGLE_GAIN = 8    # extra spoofed torque per deg of |apply_angle| (mimics MK3's dynamic scaling)
 
 # MK4 lat_active (driver override hold, wheel handed back near center): see mk4_lat_latch.py
-MK4_LANE_CHANGE_MIN_SPEED = 20 * CV.MPH_TO_MS  # DesireHelper LANE_CHANGE_SPEED_MIN
 # MK4 HUD: below this speed controlsd drops latActive (standstill), but the LKAS icon stays on while engaged.
 MK4_HUD_STANDSTILL_SPEED = 0.5  # m/s (controlsd standstill gate is 0.3)
 # Cluster follow dashes from the driving personality (True) or the camera's own (False, ICC icon test).
@@ -224,7 +224,7 @@ class CarController(CarControllerBase):
   def lane_change_dir(CC, CS) -> int:
     """+1 / -1 while openpilot's lane change is on toward the driver's blinker (controlsd sets CC.left/rightBlinker from
     the lane change state), at lane change speed and with that blind spot clear; else 0 (see MK4_LAT_LC_GRAB)."""
-    if CS.out.vEgoRaw < MK4_LANE_CHANGE_MIN_SPEED:
+    if CS.out.vEgo < MK4_LANE_CHANGE_MIN_SPEED:  # same speed DesireHelper uses
       return 0
     if CS.out.leftBlinker and not CS.out.rightBlinker and CC.leftBlinker and not CS.out.leftBlindspot:
       return 1

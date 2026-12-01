@@ -103,6 +103,7 @@ class TestMk4EndToEnd(unittest.TestCase):
 
   def test_lane_change_nudge_starts_the_change_and_keeps_openpilot_steering(self):
     ws = {f"{s}_WHEEL_SPEED": 80. for s in ("FRONT_LEFT", "FRONT_RIGHT", "REAR_LEFT", "REAR_RIGHT")}
+
     def step(tq, blink, lc):
       ret = self._update(("RX_STEER_RELATED", 0, {"A_RX_STEER_REQUESTED": 1, "B_RX_DRIVER_TORQUE": tq}), ("WHEEL_SPEEDS", 0, ws),
                          ("LIGHTS", 0, {"LEFT_TURN_SIGNAL": int(blink)}))
@@ -117,6 +118,17 @@ class TestMk4EndToEnd(unittest.TestCase):
     for _ in range(100):
       step(180., True, True)
     self.assertTrue(self.CI.CC.lat_active_out)
+    # below lane change speed the blinker is a turn: 120 is not pressed
+    ws_slow = {f"{s}_WHEEL_SPEED": 20. for s in ("FRONT_LEFT", "FRONT_RIGHT", "REAR_LEFT", "REAR_RIGHT")}
+    for _ in range(3):
+      ret = self._update(("RX_STEER_RELATED", 0, {"A_RX_STEER_REQUESTED": 1, "B_RX_DRIVER_TORQUE": 0.}), ("WHEEL_SPEEDS", 0, ws_slow),
+                         ("LIGHTS", 0, {"LEFT_TURN_SIGNAL": 1}))
+    for _ in range(3):
+      ret = self._update(("RX_STEER_RELATED", 0, {"A_RX_STEER_REQUESTED": 1, "B_RX_DRIVER_TORQUE": 120.}), ("WHEEL_SPEEDS", 0, ws_slow),
+                         ("LIGHTS", 0, {"LEFT_TURN_SIGNAL": 1}))
+    self.assertFalse(ret.steeringPressed)
+    for _ in range(5):
+      step(0., True, True)
     # without openpilot's lane change (blinker only, assist not on), the same push is a takeover
     for _ in range(20):
       step(180., True, False)

@@ -112,7 +112,6 @@ class TestMk4LatLatch(unittest.TestCase):
     out = self.run_frames(OVERRIDE_HOLD_FRAMES + 5, tq=100, v=100.)
     self.assertTrue(out[-1])
 
-
   def test_lane_change_nudge_toward_the_blinker_is_not_a_takeover(self):
     # left lane change under way: a 180 push to the left (torque + = left) is the nudge, openpilot keeps steering
     self.assertTrue(all(self.run_frames(100, tq=180., v=80., lc=1)))
