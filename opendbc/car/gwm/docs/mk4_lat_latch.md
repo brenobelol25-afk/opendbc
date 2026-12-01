@@ -18,13 +18,17 @@ then came back rate-limited (0.6 deg/20 ms = 30 deg/s below 25 kph) while the dr
 held the wheel until the next override, ~0.1 s later: the lock. 2-4 times per corner. Past 360 deg (`STEER_ANGLE_MAX`)
 the command clips, so a re-grab at 410 deg pulled the wheel back 50-80 deg.
 
-## Strategy (shipped): one rule
+## Strategy (shipped)
 
 1. **Override** (unchanged trigger): |driver torque| > 130 for 10 frames, or > 170 once.
 2. **Hold** at least 1 s after the **last** |torque| > 130 (refreshed while the driver keeps pushing; the old hold ran out
    mid-turn).
 3. **Hand back by position**: after the hold, openpilot steers again only once the wheel is near center and still:
    |wheel| <= 30 deg and |wheel rate| <= 30 deg/s (rate over 0.1 s of measured angle). Any speed.
+4. **Hand still working** (added after the highway analysis below; both conditions need the hand, so a released wheel
+   comes back exactly as in 1-3):
+   - >= 40 kph: |torque| > 60 and |commanded angle - wheel| > 3 deg refreshes the full hold;
+   - < 40 kph: |torque| > 80 keeps at least 0.3 s of hold.
 
 The latch runs while disengaged too, so a turn the driver made just before engaging (or before a stop) stays theirs
 until handed back. A turn openpilot is steering by itself is never dropped.
@@ -80,6 +84,38 @@ Also rejected:
   still resists a 45-180 deg/s turn.
 
 Counterfactual caveat: the torque was recorded under the old latch; the driver may react differently to the new one.
+
+## Highway hand-back fights (2026-12-01)
+
+With rules 1-3, 171 hand-backs at >= 40 kph were followed by a new push within 1.5 s (the driver takes over 4.7 times a
+minute there). Three independent analyses (`_scripts/lat_latch/{claude,fable,neon}_highway/`) agree: not resting hands
+(|torque| median ~19 with lateral on); at the hand-back openpilot's command opposed the driver in 78% (134/171).
+Classes (neon): blinker lane changes 43 (the latch trips at 130 before lane change assist's nudge at steeringPressed 155,
+so the change often never starts and the model pulls back to the old lane), lane changes without blinker 19, in-lane
+offsets / avoidance 59, curve EPS reaction + light hand 20, curve under/over-steer 17, straight resting hand 13. Split:
+~36% pure code artifacts, ~64% real driver/model path disagreement handed back too early.
+
+Round-2 proposals (`fable_round2/`, `neon_round2/`, combinations in `claude_round2/replay_mix.py`):
+
+| Variant | Fights >= 40 | Fights < 40 | Lost >= 40 s (hands-off) | Lost < 40 s (hands-off) |
+|---|---|---|---|---|
+| Rules 1-3 | 171 | 302 | - | - |
+| fable: rule 4a at all speeds | 68 | 73 | 187 (102) | 410 (195) |
+| neon: agreement gate >= 40 (deadlocks a released wheel) + active hand | 57 | 228 | 136 (55) | 63 (20) |
+| **Shipped rule 4 (fable >= 40, neon's active hand < 40)** | **69** | **229** | **177 (97)** | **73 (26)** |
+
+The agreement rule below 40 kph cost 7.5% of city lateral (3.5% hands-off, waits up to 7.5 s): 3 deg is model jitter
+there. Rule 4 only lengthens holds (mid-corner re-grabs stay 0; at corners the hand-back is later in 38%, p90 +1.25 s).
+The < 40 kph fights are not classified yet. Lane change nudge inversion: open, pending the driver's decision.
+
+## Authority byte (open, needs a drive)
+
+Rounds 3 (`fable_round3/`, `neon_round3/`): STEER_CMD byte 22 (`EPS_LKAS_ANGLE_CFG`) is a 0-100 ramp, 0x81 = 0 to
+0xE5 = 100; the camera ramps it +4/frame in (0.5 s) and -6/frame out (0.33 s) (routes 1d4 12:18, 1c8 33:34); we step it.
+Every other unmodeled STEER_CMD byte is static; the EPS never yields by itself (A_RX = 1 in 100% of held frames up to
+|torque| 253) and reports no torque/authority. The panda does not check byte 22. Unknown: whether an intermediate value
+softens the EPS (Nissan / VW MEB style authority) or is only a start-up ramp; the camera never holds one > 1 frame.
+A parking-lot test protocol is in both READMEs.
 
 ## Known costs and risks
 

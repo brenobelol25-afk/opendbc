@@ -2,7 +2,7 @@
 handed back near center and still."""
 import unittest
 
-from opendbc.car.gwm.mk4_lat_latch import Mk4LatLatch, MK4_LAT_RETURN_DEG, OVERRIDE_HOLD_FRAMES
+from opendbc.car.gwm.mk4_lat_latch import Mk4LatLatch, MK4_LAT_ACTIVE_HAND_FRAMES, MK4_LAT_RETURN_DEG, OVERRIDE_HOLD_FRAMES
 
 
 class TestMk4LatLatch(unittest.TestCase):
@@ -10,12 +10,12 @@ class TestMk4LatLatch(unittest.TestCase):
     self.L = Mk4LatLatch()
     self.wheel = 0.
 
-  def run_frames(self, n, tq=0., rate=0., req=True):
-    """n frames at 100 Hz; rate in deg/s moves the wheel. Returns the latch output per frame."""
+  def run_frames(self, n, tq=0., rate=0., req=True, cmd=None, v=20.):
+    """n frames at 100 Hz; rate in deg/s moves the wheel; cmd = openpilot's angle (default: agrees with the wheel)."""
     out = []
     for _ in range(n):
       self.wheel += rate * 0.01
-      out.append(self.L.update(req, tq, self.wheel))
+      out.append(self.L.update(req, tq, self.wheel, self.wheel if cmd is None else cmd, v))
     return out
 
   def grab(self):
@@ -55,7 +55,7 @@ class TestMk4LatLatch(unittest.TestCase):
   def test_highway_nudge_hands_back_after_the_hold(self):
     # a lane-change nudge: wheel near center, hand off after it -> 1 s hold, then openpilot again
     self.grab()
-    out = self.run_frames(OVERRIDE_HOLD_FRAMES + 20, tq=60)
+    out = self.run_frames(OVERRIDE_HOLD_FRAMES + 20, tq=60, v=100.)
     self.assertFalse(any(out[:OVERRIDE_HOLD_FRAMES - 1]))
     self.assertTrue(out[-1])
 
@@ -70,6 +70,35 @@ class TestMk4LatLatch(unittest.TestCase):
   def test_a_turn_openpilot_steers_is_not_dropped(self):
     self.assertTrue(all(self.run_frames(400, tq=50., rate=100.)))  # hands-off, to 400 deg
     self.assertGreater(self.wheel, MK4_LAT_RETURN_DEG)
+
+  def test_highway_hand_still_steering_elsewhere_keeps_the_wheel(self):
+    # overtake without blinker: the hand stays on (> 60) and openpilot still wants the old lane (command 5 deg away)
+    self.grab()
+    out = self.run_frames(OVERRIDE_HOLD_FRAMES * 3, tq=70, cmd=-5., v=100.)
+    self.assertFalse(any(out))
+    # same hand, openpilot now agrees with the wheel: the hold runs out as usual
+    out = self.run_frames(OVERRIDE_HOLD_FRAMES + 5, tq=70, v=100.)
+    self.assertTrue(out[-1])
+
+  def test_highway_released_wheel_comes_back_even_if_it_disagrees(self):
+    # no hand on the wheel: never wait for an agreement a free wheel cannot reach
+    self.grab()
+    out = self.run_frames(OVERRIDE_HOLD_FRAMES + 5, tq=20, cmd=-5., v=100.)
+    self.assertTrue(out[-1])
+
+  def test_city_active_hand_extends_the_hold(self):
+    self.grab()
+    self.run_frames(OVERRIDE_HOLD_FRAMES - 1, tq=0, v=20.)
+    self.assertFalse(self.run_frames(1, tq=100, v=20.)[0])  # still pushing at the end of the hold
+    out = self.run_frames(MK4_LAT_ACTIVE_HAND_FRAMES + 5, tq=0, v=20.)
+    self.assertFalse(any(out[:MK4_LAT_ACTIVE_HAND_FRAMES - 2]))
+    self.assertTrue(out[-1])
+
+  def test_city_ignores_the_agreement_rule(self):
+    # below 40 kph 3 deg is model jitter: a resting hand (60-80) with a disagreeing command does not hold the wheel
+    self.grab()
+    out = self.run_frames(OVERRIDE_HOLD_FRAMES + 5, tq=70, cmd=-5., v=20.)
+    self.assertTrue(out[-1])
 
 
 if __name__ == "__main__":

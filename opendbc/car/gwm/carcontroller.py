@@ -323,7 +323,8 @@ class CarController(CarControllerBase):
     can_sends = []
     actuators = CC.actuators
     if self.is_mk4:
-      lat_active = self.lat_latch.update(CC.latActive, CS.out.steeringTorque, CS.out.steeringAngleDeg)
+      lat_active = self.lat_latch.update(CC.latActive, CS.out.steeringTorque, CS.out.steeringAngleDeg,
+                                         actuators.steeringAngleDeg, CS.out.vEgoRaw * CV.MS_TO_KPH)
 
       camera_deactivated = CS.acc_stock_raw is not None and (CS.acc_stock_raw[18] & 0x38) == 0x08
       camera_exit_flag = CS.acc_stock_raw is not None and bool(CS.acc_stock_raw[17] & 0x04)

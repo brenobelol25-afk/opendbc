@@ -36,6 +36,22 @@ MK4_LAT_RETURN_DEG = 30.
 MK4_LAT_RETURN_RATE = 30.      # deg/s
 MK4_LAT_RATE_FRAMES = 10       # wheel rate over 0.1 s of measured angle (carstate STEERING_RATE is not validated on MK4)
 
+# Highway hand-back fights (171 at >= 40 kph in the same replay: the wheel came back while the driver was still steering
+# elsewhere; at the hand-back openpilot's command opposed the driver in 78%: back to the old lane / the lane center).
+# Two conditions keep the hold alive while the driver's hand is still working; both need the hand, so a released wheel
+# always comes back as before (a pure "command agrees with the wheel" gate never hands back if a free wheel drifts).
+# - >= 40 kph: |torque| > 60 AND |commanded angle - wheel| > 3 deg refreshes the full hold (independent analysis 1).
+# - < 40 kph: |torque| > 80 keeps at least 0.3 s of hold (independent analysis 2): at low speed 3 deg is model jitter,
+#   so the agreement test there cost 7.5% of city lateral (3.5% hands-off).
+# Replay (16 drives): fights >= 40 kph 171 -> 69, < 40 kph 302 -> 229, mid-corner re-grabs stay 0; lateral lost
+# >= 40 kph 177 s (97 hands-off) of 105 min, < 40 kph 73 s (26 hands-off) of 97 min. On real hand-backs, torque 80-130 in
+# the last 0.3 s preceded a new push in 72% (>= 40 kph) / 86% (< 40 kph) vs 50% / 62% without.
+MK4_LAT_AGREE_MIN_KPH = 40.
+MK4_LAT_HANDS_ON_TORQUE = 60
+MK4_LAT_AGREE_DEG = 3.
+MK4_LAT_ACTIVE_HAND_TORQUE = 80
+MK4_LAT_ACTIVE_HAND_FRAMES = 30
+
 
 class Mk4LatLatch:
   def __init__(self):
@@ -45,8 +61,9 @@ class Mk4LatLatch:
     self.return_wait = False   # hold over, waiting for the wheel back near center (gwmLatState wheelReturning)
     self.angles: deque[float] = deque(maxlen=MK4_LAT_RATE_FRAMES + 1)
 
-  def update(self, lat_request: bool, driver_torque: float, wheel_deg: float) -> bool:
-    """True when the carcontroller should send the angle request this frame (called at 100 Hz)."""
+  def update(self, lat_request: bool, driver_torque: float, wheel_deg: float, cmd_deg: float, v_kph: float) -> bool:
+    """True when the carcontroller should send the angle request this frame (called at 100 Hz). cmd_deg is the angle
+    openpilot asks for (CC.actuators.steeringAngleDeg)."""
     tq = abs(driver_torque)
     self.angles.append(wheel_deg)
     rate = (wheel_deg - self.angles[0]) / (DT_CTRL * (len(self.angles) - 1)) if len(self.angles) > 1 else 0.
@@ -62,6 +79,11 @@ class Mk4LatLatch:
     if self.override_active:
       if tq > OVERRIDE_TORQUE:
         self.override_hold = OVERRIDE_HOLD_FRAMES
+      elif v_kph >= MK4_LAT_AGREE_MIN_KPH:
+        if tq > MK4_LAT_HANDS_ON_TORQUE and abs(cmd_deg - wheel_deg) > MK4_LAT_AGREE_DEG:
+          self.override_hold = OVERRIDE_HOLD_FRAMES
+      elif tq > MK4_LAT_ACTIVE_HAND_TORQUE:
+        self.override_hold = max(self.override_hold, MK4_LAT_ACTIVE_HAND_FRAMES)
       self.override_hold = max(0, self.override_hold - 1)
       if self.override_counter <= 0 and self.override_hold <= 0:
         if abs(wheel_deg) <= MK4_LAT_RETURN_DEG and abs(rate) <= MK4_LAT_RETURN_RATE:
