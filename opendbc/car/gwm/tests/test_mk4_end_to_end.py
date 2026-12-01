@@ -123,16 +123,20 @@ class TestMk4EndToEnd(unittest.TestCase):
     for _ in range(100):
       step(180., True, True)
     self.assertTrue(self.CI.CC.lat_active_out)
-    # below lane change speed the blinker is a turn: 120 is not pressed
-    ws_slow = {f"{s}_WHEEL_SPEED": 20. for s in ("FRONT_LEFT", "FRONT_RIGHT", "REAR_LEFT", "REAR_RIGHT")}
-    for _ in range(3):
-      ret = self._update(("RX_STEER_RELATED", 0, {"A_RX_STEER_REQUESTED": 1, "B_RX_DRIVER_TORQUE": 0.}), ("WHEEL_SPEEDS", 0, ws_slow),
+    # below 45 kph the blinker is often a turn (route 203 7:16, 34 kph): the hand turning toward it is no nudge
+    ws_slow = {f"{s}_WHEEL_SPEED": 35. for s in ("FRONT_LEFT", "FRONT_RIGHT", "REAR_LEFT", "REAR_RIGHT")}
+
+    def step_slow(tq):
+      ret = self._update(("RX_STEER_RELATED", 0, {"A_RX_STEER_REQUESTED": 1, "B_RX_DRIVER_TORQUE": tq}), ("WHEEL_SPEEDS", 0, ws_slow),
                          ("LIGHTS", 0, {"LEFT_TURN_SIGNAL": 1}))
-    for _ in range(3):
-      ret = self._update(("RX_STEER_RELATED", 0, {"A_RX_STEER_REQUESTED": 1, "B_RX_DRIVER_TORQUE": 120.}), ("WHEEL_SPEEDS", 0, ws_slow),
-                         ("LIGHTS", 0, {"LEFT_TURN_SIGNAL": 1}))
-    self.assertFalse(ret.steeringPressed)
-    for _ in range(5):
+      self._apply(lat_active=True, left_blinker=True)
+      return ret
+    for _ in range(100):
+      step_slow(0.)
+    self.assertTrue(self.CI.CC.lat_active_out)
+    self.assertFalse(any(step_slow(150.).steeringPressed for _ in range(20)))  # under the stock 155
+    self.assertFalse(self.CI.CC.lat_active_out)                                 # and a push like any other: the latch trips
+    for _ in range(400):
       step(0., True, True)
     # without openpilot's lane change (blinker only, assist not on), the same push is a takeover
     for _ in range(20):
