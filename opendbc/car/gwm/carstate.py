@@ -3,7 +3,7 @@ from opendbc.can.parser import CANParser
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.interfaces import CarStateBase
 from opendbc.car.gwm.values import DBC, CAR
-from opendbc.car.gwm.mk4_stalk import mk4_stalk_cancel, update_mk4_down_gestures
+from opendbc.car.gwm.mk4_stalk import mk4_stalk_cancel, update_mk4_down_gestures, update_mk4_double_pull
 import copy
 
 GearShifter = structs.CarState.GearShifter
@@ -55,6 +55,8 @@ class CarState(CarStateBase):
     self.prev_enable_gesture = False
     self.engage_latch = False
     self.prev_engage = 0
+    self.prev_detent = 0
+    self.double_pull_window = 0
     self.prev_speed_up = 0
     self.prev_speed_down = 0
     # synthetic long-press latch so a momentary scroll click steps +/-5 km/h (see MK4_SCROLL_HOLD)
@@ -196,18 +198,24 @@ class CarState(CarStateBase):
       # the wheel/stalk buttons, NOT the OEM ACC (which freezes its set speed once openpilot owns the car).
       # The stalk's two DOWN gestures (msg 0xC7 GEAR_STALK) map onto two modes:
       #   gentle DOWN  (STALK_DOWN=1, STALK_FURTHER=0) -> ButtonType.lkas, lateral only (toggles on release)
-      #   FURTHER_DOWN (STALK_DOWN=1, STALK_FURTHER=1) -> ButtonType.setCruise, lateral + ACC
+      #   FURTHER_DOWN (STALK_DOWN=1, STALK_FURTHER=1) x2 within 1 s -> ButtonType.setCruise (h6-flex-v3)
       # The panda arms controls_allowed on any STALK_DOWN (gwm.h, GwmSafetyFlags.OP_CRUISE).
       enable_gesture = bool(cp.vl["GEAR_STALK"]["STALK_DOWN"])
       further = bool(cp.vl["GEAR_STALK"]["STALK_FURTHER"])
       # DOWN is the same physical motion as shifting N→D / R→D, so gate engagement to when the gear
       # is already D (this frame and last) and the car is moving — a gear shift must not auto-engage.
       gear_d = drive_mode == 1 and self.prev_drive_mode == 1
-      engage, lkas, self.engage_latch, self.gesture_fired = update_mk4_down_gestures(
+      detent, lkas, self.engage_latch, self.gesture_fired = update_mk4_down_gestures(
         enable_gesture=enable_gesture, further=further, gear_d=gear_d, v_ego=ret.vEgoRaw,
         prev_enable_gesture=self.prev_enable_gesture, engage_latch=self.engage_latch,
-        gesture_fired=self.gesture_fired, prev_engage=self.prev_engage,
+        gesture_fired=self.gesture_fired, prev_engage=self.prev_detent,
       )
+      # h6-flex-v3 (driver's choice, matching the car's own 1x/2x pull): one detent pull = the car's
+      # stock ACC only (openpilot stays off); two detent pulls within 1 s = stock ACC + openpilot steering.
+      # Gentle DOWN is unchanged (steering only).
+      engage, self.double_pull_window = update_mk4_double_pull(
+        detent=detent, prev_detent=self.prev_detent, window=self.double_pull_window)
+      self.prev_detent = detent
       if engage or lkas:
         self.main_on = True
 

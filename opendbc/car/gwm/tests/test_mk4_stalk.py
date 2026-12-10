@@ -130,3 +130,40 @@ class TestMk4ButtonEnable(unittest.TestCase):
 
 if __name__ == "__main__":
   unittest.main()
+
+
+class TestMk4DoublePull(unittest.TestCase):
+  # h6-flex-v3: one detent pull = stock ACC only, two within 1 s = openpilot steering too
+  def _run(self, detents):
+    from opendbc.car.gwm.mk4_stalk import update_mk4_double_pull
+    prev, window, out = 0, 0, []
+    for d in detents:
+      e, window = update_mk4_double_pull(detent=d, prev_detent=prev, window=window)
+      prev = d
+      out.append(e)
+    return out
+
+  def test_single_pull_never_engages(self):
+    self.assertEqual(sum(self._run([0] * 5 + [1] * 30 + [0] * 300)), 0)
+
+  def test_double_pull_engages_once_on_second_press(self):
+    seq = [1] * 20 + [0] * 30 + [1] * 20 + [0] * 50
+    out = self._run(seq)
+    self.assertEqual(sum(out), 1)
+    self.assertEqual(out.index(1), 50)
+
+  def test_second_pull_too_late_is_a_new_single(self):
+    from opendbc.car.gwm.mk4_stalk import MK4_DOUBLE_PULL_FRAMES
+    seq = [1] * 10 + [0] * (MK4_DOUBLE_PULL_FRAMES + 5) + [1] * 10 + [0] * 20
+    self.assertEqual(sum(self._run(seq)), 0)
+
+  def test_triple_pull_engages_once(self):
+    seq = ([1] * 10 + [0] * 20) * 3
+    self.assertEqual(sum(self._run(seq)), 1)
+
+  def test_gentle_release_after_detent_is_not_lkas(self):
+    # the first pull reaches the detent, so its release must not toggle steering-only
+    engage, lkas, latch, fired = _step(True, True, gear_d=True, v_ego=10.0)
+    self.assertTrue(fired)
+    _, lkas, _, _ = _step(False, False, prev_enable=True, latch=latch, fired=fired, prev_engage=engage)
+    self.assertEqual(lkas, 0)
