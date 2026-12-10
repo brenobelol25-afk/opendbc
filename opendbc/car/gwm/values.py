@@ -25,13 +25,18 @@ class CarControllerParams:
     # stop-and-go (route 00000008). 1.0 (=50°/s) softens wiggle. Routes 70/72/73 (post that tune)
     # still showed cmd reversals >> wheel at <40 kph — carcontroller applies an extra speed-scaled
     # rate on top (see MK4_ANGLE_RATE_*); this constant is the high-speed ceiling.
-    MAX_ANGLE_RATE=1.0,     # deg per 20ms frame (= 50 deg/s); low-speed extra cap in carcontroller
+    # h6-flex-v1: 1.0 -> 2.0 (=100 deg/s). The MK4 schedule below still caps crawl speeds; the VM jerk limit
+    # (2.5 m/s^3, stricter than panda's ~3.6) still governs at highway speed.
+    MAX_ANGLE_RATE=2.0,     # deg per 20ms frame (= 100 deg/s); low-speed extra cap in carcontroller
   )
 
   # MK4 extra angle-rate schedule (deg/20ms), applied after apply_steer_angle_limits_vm.
   # Routes 70/72/73: rev_cmd 2–3× rev_wheel below 40 kph. Soften crawl without limiting highway.
-  MK4_ANGLE_RATE_LOW = 0.6       # <= MK4_ANGLE_RATE_V_LO
-  MK4_ANGLE_RATE_HIGH = 1.0      # >= MK4_ANGLE_RATE_V_HI (matches ANGLE_LIMITS.MAX_ANGLE_RATE)
+  # h6-flex-v1: 0.6/1.0 (30/50 deg/s) was too slow to unwind at the exit of city curves: on the 2027 flex
+  # route fc843a8661 seg 7 the model asked 60->0 deg in ~1 s at 30 kph, the wheel trailed ~30 deg behind and
+  # the car kept turning into the inside curb. Doubled, still well under panda's VM jerk limit.
+  MK4_ANGLE_RATE_LOW = 1.2       # <= MK4_ANGLE_RATE_V_LO (60 deg/s)
+  MK4_ANGLE_RATE_HIGH = 2.0      # >= MK4_ANGLE_RATE_V_HI (matches ANGLE_LIMITS.MAX_ANGLE_RATE)
   MK4_ANGLE_RATE_V_LO = 25.0     # kph
   MK4_ANGLE_RATE_V_HI = 45.0     # kph
 

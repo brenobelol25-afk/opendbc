@@ -23,6 +23,8 @@ MK4_GRAB_HOLD_FRAMES = 150    # ~1.5 s: keep treating the wheel as hands-on afte
 # Threshold clears the ~0.6 deg false-fire band (and ~2.4 deg actuator-delay lag) with margin; the clip
 # keeps |applied-meas| <= MK4_ANGLE_ERROR_MAX (4°), so this fires near the clip rail when EPS is not obeying.
 MK4_ANGLE_TRACK_ERR = 3.0     # deg; |steeringAngleDeg - applied apply_angle| above this = wheel off command
+MK4_REFUSE_ALERT_FRAMES = 200  # h6-flex-v1: 2 s @100 Hz of EPS refusal while steering -> warn the driver
+MK4_REFUSE_GRAB_TORQUE = 130   # frames above this (deliberate steering) don't count toward the warning
 
 
 class CarInterface(CarInterfaceBase):
@@ -38,6 +40,7 @@ class CarInterface(CarInterfaceBase):
     self.lat_active = False
     self.isEPSobeying = True
     self.steer_fault_temporary_counter = 0
+    self.eps_refuse_counter = 0
     self.recent_grab = 0    # MK4: frames remaining in the hands-on hold-off (see MK4_GRAB_* above)
     self.last_commanded_angle = 0.0    # MK4: last apply_angle, for the tracking-error fault gate
     self.current_personality = 0
@@ -98,6 +101,17 @@ class CarInterface(CarInterfaceBase):
     else:
       self.steer_fault_temporary_counter = (self.steer_fault_temporary_counter + 1) if (self.lat_active and not self.isEPSobeying) \
                                             else 0
+
+    # h6-flex-v1: the EPS can stay latched in A_RX_STEER_REQUESTED=2 for 30-50 s with the driver's hands light
+    # (routes 96b768f3e1, fc843a8661), and the hands-on gate above kept that silent while the car drifted.
+    # Warn whenever the EPS refuses for > 2 s while we ask to steer. A normal driver override releases after
+    # ~1.0 s, so it does not reach this; frames with a firm grab (driver steering on purpose) pause the count.
+    if self.CP.carFingerprint == CAR.GWM_HAVAL_H6_MK4:
+      if not (self.lat_active and not self.isEPSobeying):
+        self.eps_refuse_counter = 0
+      elif abs(ret.steeringTorque) < MK4_REFUSE_GRAB_TORQUE:
+        self.eps_refuse_counter += 1
+      ret.steerFaultTemporary |= self.eps_refuse_counter > MK4_REFUSE_ALERT_FRAMES
 
     ret.steerFaultTemporary |= self.steer_fault_temporary_counter > 100
 

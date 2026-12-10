@@ -6,6 +6,7 @@ from opendbc.car.lateral import apply_meas_steer_torque_limits, apply_steer_angl
 from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.vehicle_model import VehicleModel
 from opendbc.car.gwm import gwmcan
+from opendbc.car.gwm.mk4_rearm import Mk4EpsRearm
 from opendbc.car.gwm.values import CarControllerParams, CAR
 
 SteerControlType = structs.CarParams.SteerControlType
@@ -63,6 +64,7 @@ class CarController(CarControllerBase):
     self.packer = CANPacker(dbc_names[Bus.main])
     self.apply_torque_last = 0
     self.apply_angle_last = 0.0
+    self.eps_rearm = Mk4EpsRearm()
     self.CAN = gwmcan.CanBus(CP)
     self.accel = 0.0
     self.is_mk4 = CP.carFingerprint == CAR.GWM_HAVAL_H6_MK4
@@ -161,6 +163,12 @@ class CarController(CarControllerBase):
         self.override_active = True
         self.override_hold = OVERRIDE_HOLD_FRAMES
       lat_active = CC.latActive and not self.override_active
+      # h6-flex-v1: release the request briefly if the EPS stays latched refusing (see mk4_rearm.py)
+      lat_active = self.eps_rearm.update(
+        lat_active=lat_active, cc_lat_active=CC.latActive,
+        eps_obeying=int(CS.eps_stock_values.get("A_RX_STEER_REQUESTED", 1)) == 1,
+        driver_quiet=tq < OVERRIDE_TORQUE,
+      )
 
       camera_deactivated = CS.acc_stock_raw is not None and (CS.acc_stock_raw[18] & 0x38) == 0x08
       camera_exit_flag = CS.acc_stock_raw is not None and bool(CS.acc_stock_raw[17] & 0x04)
