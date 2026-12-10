@@ -44,7 +44,8 @@ OVERRIDE_HOLD_FRAMES = 100
 # h6-flex-v2 low-speed command smoothing (see update())
 DT_LAT = 0.02                     # angle command runs at 50 Hz
 LOWSPEED_SMOOTH_V = [5., 15., 25.]     # kph
-LOWSPEED_SMOOTH_TAU = [0.25, 0.15, 0.]  # s
+LOWSPEED_SMOOTH_TAU = [0.4, 0.25, 0.]   # s
+LOWSPEED_SMOOTH_BAND = [8., 20.]        # deg: full smoothing below, none above
 # MK4 HUD: below this speed controlsd drops latActive (standstill), but the LKAS icon stays on while engaged.
 MK4_HUD_STANDSTILL_SPEED = 0.5  # m/s (controlsd standstill gate is 0.3)
 
@@ -199,12 +200,16 @@ class CarController(CarControllerBase):
         # current wheel angle when not lat_active, giving a bumpless hand-back on driver override.
         target_angle = actuators.steeringAngleDeg
         # h6-flex-v2: low-speed smoothing. Below ~25 kph the commanded angle wobbles 1.5-5 deg RMS at ~3 Hz
-        # (driver feels it as small jolts in stop-and-go). First-order filter, tau scheduled 0.25 s at 5 kph
-        # -> 0 at 25 kph; replayed on routes 5e1089b637/fc843a8661: jitter halved, median lag 1-4 deg in big turns.
+        # (driver feels it as small jolts in stop-and-go; worse on v1 with the faster rate limits). First-order
+        # filter, tau 0.4 s at 5 kph -> 0 at 25 kph, faded out for deviations of 8-20 deg. Replayed on 6 routes
+        # (v0 + v1): wobble -36% on average, worst extra lag in large low-speed turns 16 deg.
         if self.is_mk4:
           if lat_active:
             v_kph = float(CS.out.vEgoRaw) * CV.MS_TO_KPH
             tau = float(np.interp(v_kph, LOWSPEED_SMOOTH_V, LOWSPEED_SMOOTH_TAU))
+            # only smooth small wobbles: fade the filter out as the request moves away from the filtered
+            # angle, so a real low-speed turn passes through (replay: max extra lag 16 deg vs 119 unbanded)
+            tau *= float(np.interp(abs(target_angle - self.smooth_angle), LOWSPEED_SMOOTH_BAND, [1., 0.]))
             alpha = DT_LAT / (tau + DT_LAT)
             self.smooth_angle += alpha * (target_angle - self.smooth_angle)
             target_angle = self.smooth_angle
