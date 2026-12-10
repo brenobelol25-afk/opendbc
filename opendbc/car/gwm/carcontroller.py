@@ -41,6 +41,10 @@ OVERRIDE_INSTANT_TORQUE = 170  # firm grab -> release within one frame
 OVERRIDE_FRAMES = 10           # ~100 ms @100 Hz
 # Hold lat off ~1 s after override (OEM-style) so OP does not re-grab every torque dip.
 OVERRIDE_HOLD_FRAMES = 100
+# h6-flex-v2 low-speed command smoothing (see update())
+DT_LAT = 0.02                     # angle command runs at 50 Hz
+LOWSPEED_SMOOTH_V = [5., 15., 25.]     # kph
+LOWSPEED_SMOOTH_TAU = [0.25, 0.15, 0.]  # s
 # MK4 HUD: below this speed controlsd drops latActive (standstill), but the LKAS icon stays on while engaged.
 MK4_HUD_STANDSTILL_SPEED = 0.5  # m/s (controlsd standstill gate is 0.3)
 
@@ -65,6 +69,7 @@ class CarController(CarControllerBase):
     self.apply_torque_last = 0
     self.apply_angle_last = 0.0
     self.eps_rearm = Mk4EpsRearm()
+    self.smooth_angle = 0.0
     self.CAN = gwmcan.CanBus(CP)
     self.accel = 0.0
     self.is_mk4 = CP.carFingerprint == CAR.GWM_HAVAL_H6_MK4
@@ -193,6 +198,18 @@ class CarController(CarControllerBase):
         # through, then limit lateral jerk + accel via the vehicle model (Tesla-style). The helper holds the
         # current wheel angle when not lat_active, giving a bumpless hand-back on driver override.
         target_angle = actuators.steeringAngleDeg
+        # h6-flex-v2: low-speed smoothing. Below ~25 kph the commanded angle wobbles 1.5-5 deg RMS at ~3 Hz
+        # (driver feels it as small jolts in stop-and-go). First-order filter, tau scheduled 0.25 s at 5 kph
+        # -> 0 at 25 kph; replayed on routes 5e1089b637/fc843a8661: jitter halved, median lag 1-4 deg in big turns.
+        if self.is_mk4:
+          if lat_active:
+            v_kph = float(CS.out.vEgoRaw) * CV.MS_TO_KPH
+            tau = float(np.interp(v_kph, LOWSPEED_SMOOTH_V, LOWSPEED_SMOOTH_TAU))
+            alpha = DT_LAT / (tau + DT_LAT)
+            self.smooth_angle += alpha * (target_angle - self.smooth_angle)
+            target_angle = self.smooth_angle
+          else:
+            self.smooth_angle = float(CS.out.steeringAngleDeg)
         apply_angle = apply_steer_angle_limits_vm(target_angle, self.apply_angle_last,
                                                   CS.out.vEgoRaw, CS.out.steeringAngleDeg, lat_active,
                                                   CarControllerParams, self.VM)
