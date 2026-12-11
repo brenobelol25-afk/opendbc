@@ -167,3 +167,26 @@ class TestMk4DoublePull(unittest.TestCase):
     self.assertTrue(fired)
     _, lkas, _, _ = _step(False, False, prev_enable=True, latch=latch, fired=fired, prev_engage=engage)
     self.assertEqual(lkas, 0)
+
+
+class TestMk4HoldResume(unittest.TestCase):
+  # h6-flex-v4: hold the detent 0.8 s = resume
+  def _run(self, detents):
+    from opendbc.car.gwm.mk4_stalk import update_mk4_hold_resume
+    hold, fired, out = 0, False, []
+    for d in detents:
+      r, hold, fired = update_mk4_hold_resume(detent=d, hold_frames=hold, fired=fired)
+      out.append(r)
+    return out
+
+  def test_short_pulls_never_resume(self):
+    self.assertEqual(sum(self._run(([1] * 40 + [0] * 20) * 5)), 0)
+
+  def test_long_hold_resumes_once(self):
+    from opendbc.car.gwm.mk4_stalk import MK4_RESUME_HOLD_FRAMES
+    out = self._run([1] * 300 + [0] * 10)
+    self.assertEqual(sum(out), 1)
+    self.assertEqual(out.index(1), MK4_RESUME_HOLD_FRAMES - 1)
+
+  def test_each_hold_resumes(self):
+    self.assertEqual(sum(self._run(([1] * 100 + [0] * 10) * 2)), 2)

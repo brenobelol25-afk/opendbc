@@ -3,7 +3,7 @@ from opendbc.can.parser import CANParser
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.interfaces import CarStateBase
 from opendbc.car.gwm.values import DBC, CAR
-from opendbc.car.gwm.mk4_stalk import mk4_stalk_cancel, update_mk4_down_gestures, update_mk4_double_pull
+from opendbc.car.gwm.mk4_stalk import mk4_stalk_cancel, update_mk4_down_gestures, update_mk4_double_pull, update_mk4_hold_resume
 import copy
 
 GearShifter = structs.CarState.GearShifter
@@ -57,6 +57,9 @@ class CarState(CarStateBase):
     self.prev_engage = 0
     self.prev_detent = 0
     self.double_pull_window = 0
+    self.resume_hold_frames = 0
+    self.resume_fired = False
+    self.prev_resume = 0
     self.prev_speed_up = 0
     self.prev_speed_down = 0
     # synthetic long-press latch so a momentary scroll click steps +/-5 km/h (see MK4_SCROLL_HOLD)
@@ -215,6 +218,12 @@ class CarState(CarStateBase):
       # Gentle DOWN is unchanged (steering only).
       engage, self.double_pull_window = update_mk4_double_pull(
         detent=detent, prev_detent=self.prev_detent, window=self.double_pull_window)
+      # h6-flex-v4: hold at the detent for 0.8 s = resume the state before the last disarm (selfdrived
+      # restores steering if it was on). A hold is not the first half of a double pull.
+      resume, self.resume_hold_frames, self.resume_fired = update_mk4_hold_resume(
+        detent=detent, hold_frames=self.resume_hold_frames, fired=self.resume_fired)
+      if resume:
+        self.double_pull_window = 0
       self.prev_detent = detent
       if engage or lkas:
         self.main_on = True
@@ -240,6 +249,7 @@ class CarState(CarStateBase):
       ret.buttonEvents = [
         *create_button_events(engage, self.prev_engage, {1: ButtonType.setCruise}),
         *create_button_events(lkas, self.prev_lkas, {1: ButtonType.lkas}),
+        *create_button_events(resume, self.prev_resume, {1: ButtonType.resumeCruise}),
         *create_button_events(speed_up, self.prev_speed_up, {1: ButtonType.accelCruise}),
         *create_button_events(speed_down, self.prev_speed_down, {1: ButtonType.decelCruise}),
         *create_button_events(dist_up, self.prev_dist_up, {1: ButtonType.gapAdjustCruise}),
@@ -248,6 +258,7 @@ class CarState(CarStateBase):
       ]
       self.prev_enable_gesture = enable_gesture
       self.prev_engage = engage
+      self.prev_resume = resume
       self.prev_lkas = lkas
       self.prev_speed_up, self.prev_speed_down = speed_up, speed_down
       self.prev_dist_up, self.prev_dist_down = dist_up, dist_down

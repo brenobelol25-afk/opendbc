@@ -50,3 +50,23 @@ def update_mk4_double_pull(*, detent: int, prev_detent: int, window: int) -> tup
   elif window > 0:
     window -= 1
   return engage, window
+
+
+MK4_RESUME_HOLD_FRAMES = 80  # h6-flex-v4: 0.8 s @100 Hz holding the detent = resume (like the stock ACC)
+
+
+def update_mk4_hold_resume(*, detent: int, hold_frames: int, fired: bool) -> tuple[int, int, bool]:
+  """h6-flex-v4: holding the stalk at the detent restores the state before the last disarm, the same
+  gesture the car's own ACC uses to resume its set speed (the stock ACC still sees the stalk and resumes
+  itself). Returns (resume_pulse, hold_frames, fired); one pulse per hold.
+  """
+  if detent:
+    hold_frames += 1
+  else:
+    hold_frames = 0
+    fired = False
+  resume = 0
+  if detent and not fired and hold_frames >= MK4_RESUME_HOLD_FRAMES:
+    resume = 1
+    fired = True
+  return resume, hold_frames, fired
