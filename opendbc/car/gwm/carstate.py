@@ -236,8 +236,8 @@ class CarState(CarStateBase):
       # Wheel scroll = set-speed +/-. Each momentary click is stretched into a synthetic long-press so
       # VCruiseHelper steps +/-5 km/h (see MK4_SCROLL_HOLD); a click while still held adds another cycle so
       # rapid clicks accumulate. The latched speed_up/speed_down (not the raw click) are what we emit. The
-      # first press still initializes the set speed from vEgo without stepping. Wheel follow-distance buttons
-      # cycle the openpilot personality via gapAdjustCruise. Stalk UP / lateral button cancels.
+      # first press still initializes the set speed from vEgo without stepping. Wheel follow-distance buttons:
+      # + = gapAdjustCruise, - = altButton2 (h6-flex-v6: they step the follow distance, not the personality). Stalk UP / lateral button cancels.
       raw_speed_up = int(cp.vl["WHEEL_ACC_BUTTONS"]["AP_INCREASE_SPEED_COMMAND"])
       raw_speed_down = int(cp.vl["WHEEL_ACC_BUTTONS"]["AP_DECREASE_SPEED_COMMAND"])
       if raw_speed_up and not self.prev_raw_speed_up:
@@ -259,7 +259,9 @@ class CarState(CarStateBase):
         *create_button_events(speed_up, self.prev_speed_up, {1: ButtonType.accelCruise}),
         *create_button_events(speed_down, self.prev_speed_down, {1: ButtonType.decelCruise}),
         *create_button_events(dist_up, self.prev_dist_up, {1: ButtonType.gapAdjustCruise}),
-        *create_button_events(dist_down, self.prev_dist_down, {1: ButtonType.gapAdjustCruise}),
+        # h6-flex-v6: the two follow-distance buttons are told apart so openpilot can step the follow
+        # distance up (+) or down (-) without wrapping. altButton2 is otherwise unused on this port.
+        *create_button_events(dist_down, self.prev_dist_down, {1: ButtonType.altButton2}),
         *create_button_events(int(cancel), self.prev_cancel, {1: ButtonType.cancel}),
       ]
       self.prev_enable_gesture = enable_gesture
