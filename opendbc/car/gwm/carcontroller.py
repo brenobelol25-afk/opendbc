@@ -60,6 +60,9 @@ MK4_HUD_STANDSTILL_SPEED = 0.5  # m/s (controlsd standstill gate is 0.3)
 # (~0.13 m/s^2) — enough for planner noise, not a deep coast-hold.
 MK4_REGEN_ON_MS2 = -0.08
 MK4_REGEN_OFF_MS2 = 0.05
+# h6-flex-v5 brake-request hysteresis (replay: request flips 36/min -> ~8/min, mostly real braking)
+MK4_BRAKE_ON_MS2 = -0.15
+MK4_BRAKE_OFF_MS2 = -0.03
 
 
 class CarController(CarControllerBase):
@@ -70,6 +73,7 @@ class CarController(CarControllerBase):
     self.apply_torque_last = 0
     self.apply_angle_last = 0.0
     self.eps_rearm = Mk4EpsRearm()
+    self.brake_req = False
     self.smooth_angle = 0.0
     self.CAN = gwmcan.CanBus(CP)
     self.accel = 0.0
@@ -302,6 +306,16 @@ class CarController(CarControllerBase):
         # regen_brake (BRAKE_GAS_STATE only): light hysteresis — see MK4_REGEN_* above.
         braking = self.accel < 0
         if self.is_mk4:
+          # h6-flex-v5: hysteresis on the gas<->brake request. On the plain sign the request flipped ~36x/min
+          # while cruising (planner accel hovering +-0.05), each flip a small brake "tap" the driver feels
+          # (route bc618b0ea3: ~10 short pulses/min, median -0.07 m/s^2). Between the thresholds we coast.
+          if not CC.longActive:
+            self.brake_req = False
+          elif self.accel <= MK4_BRAKE_ON_MS2:
+            self.brake_req = True
+          elif self.accel >= MK4_BRAKE_OFF_MS2:
+            self.brake_req = False
+          braking = self.brake_req
           if not CC.longActive:
             self.regen_brake = False
           elif self.accel <= MK4_REGEN_ON_MS2:

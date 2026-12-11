@@ -60,6 +60,7 @@ class CarState(CarStateBase):
     self.resume_hold_frames = 0
     self.resume_fired = False
     self.prev_resume = 0
+    self.prev_first_pull = 0
     self.prev_speed_up = 0
     self.prev_speed_down = 0
     # synthetic long-press latch so a momentary scroll click steps +/-5 km/h (see MK4_SCROLL_HOLD)
@@ -216,6 +217,10 @@ class CarState(CarStateBase):
       # h6-flex-v3 (driver's choice, matching the car's own 1x/2x pull): one detent pull = the car's
       # stock ACC only (openpilot stays off); two detent pulls within 1 s = stock ACC + openpilot steering.
       # Gentle DOWN is unchanged (steering only).
+      # h6-flex-v5: first detent pull of a gesture -> mainCruise pulse. selfdrived uses it only with
+      # openpilot longitudinal (Alpha) on, where the stock ACC is blocked: it engages openpilot ACC with
+      # steering held off; the second pull within 1 s adds steering. Ignored with the stock ACC.
+      first_pull = int(bool(detent) and not self.prev_detent and self.double_pull_window == 0)
       engage, self.double_pull_window = update_mk4_double_pull(
         detent=detent, prev_detent=self.prev_detent, window=self.double_pull_window)
       # h6-flex-v4: hold at the detent for 0.8 s = resume the state before the last disarm (selfdrived
@@ -250,6 +255,7 @@ class CarState(CarStateBase):
         *create_button_events(engage, self.prev_engage, {1: ButtonType.setCruise}),
         *create_button_events(lkas, self.prev_lkas, {1: ButtonType.lkas}),
         *create_button_events(resume, self.prev_resume, {1: ButtonType.resumeCruise}),
+        *create_button_events(first_pull, self.prev_first_pull, {1: ButtonType.mainCruise}),
         *create_button_events(speed_up, self.prev_speed_up, {1: ButtonType.accelCruise}),
         *create_button_events(speed_down, self.prev_speed_down, {1: ButtonType.decelCruise}),
         *create_button_events(dist_up, self.prev_dist_up, {1: ButtonType.gapAdjustCruise}),
@@ -259,6 +265,7 @@ class CarState(CarStateBase):
       self.prev_enable_gesture = enable_gesture
       self.prev_engage = engage
       self.prev_resume = resume
+      self.prev_first_pull = first_pull
       self.prev_lkas = lkas
       self.prev_speed_up, self.prev_speed_down = speed_up, speed_down
       self.prev_dist_up, self.prev_dist_down = dist_up, dist_down
