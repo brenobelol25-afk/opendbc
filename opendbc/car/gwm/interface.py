@@ -1,3 +1,4 @@
+import math
 from opendbc.car import structs, get_safety_config, Bus, create_button_events
 from opendbc.car.interfaces import CarInterfaceBase
 from opendbc.car.gwm.carcontroller import CarController
@@ -23,9 +24,13 @@ MK4_GRAB_HOLD_FRAMES = 150    # ~1.5 s: keep treating the wheel as hands-on afte
 # Threshold clears the ~0.6 deg false-fire band (and ~2.4 deg actuator-delay lag) with margin; the clip
 # keeps |applied-meas| <= MK4_ANGLE_ERROR_MAX (4°), so this fires near the clip rail when EPS is not obeying.
 MK4_ANGLE_TRACK_ERR = 3.0     # deg; |steeringAngleDeg - applied apply_angle| above this = wheel off command
-# h6-flex-v7: 200 -> 50. The re-arm (mk4_rearm.py) ends each refusal in ~1.8 s, so a 2 s threshold never fired:
-# route 7733a98948 had 43 silent 1.8 s refusals in 44 min (the driver felt the wheel "let go" in curves at night).
-MK4_REFUSE_ALERT_FRAMES = 50   # 0.5 s @100 Hz of EPS refusal while steering -> warn the driver
+# h6-flex-v8: the EPS drops authority on its own ~30-55 times/h (no precursor on the bus, no link to torque, angle,
+# rate or CAN timing; routes 9969304f80/7733a98948), and the re-arm restores it in ~0.7 s. Warning on every one
+# (v7: 0.5 s) meant ~1 alert/min on the highway. A 0.7 s gap only matters in a curve, so warn quickly there and
+# otherwise only if the re-arm has not restored steering. Replay: ~3/h town, ~15/h curvy highway.
+MK4_REFUSE_CURVE_FRAMES = 30   # 0.3 s of refusal while cornering (lateral accel above MK4_REFUSE_CURVE_ACCEL)
+MK4_REFUSE_CURVE_ACCEL = 1.0   # m/s^2, from wheel angle and speed
+MK4_REFUSE_ALERT_FRAMES = 120  # 1.2 s of refusal anywhere: the re-arm did not work, warn
 MK4_REFUSE_GRAB_HOLDOFF = 150  # ...unless the driver grabbed the wheel in the last 1.5 s (normal override hand-back)
 MK4_REFUSE_GRAB_TORQUE = 130   # frames above this (deliberate steering) don't count toward the warning
 
@@ -117,8 +122,11 @@ class CarInterface(CarInterfaceBase):
         self.eps_refuse_counter = 0
       elif not grab:
         self.eps_refuse_counter += 1
-      ret.steerFaultTemporary |= (self.eps_refuse_counter > MK4_REFUSE_ALERT_FRAMES and
-                                  self.frames_since_grab > MK4_REFUSE_GRAB_HOLDOFF)
+      curv = abs(math.radians(ret.steeringAngleDeg)) / (self.CP.steerRatio * self.CP.wheelbase)
+      cornering = ret.vEgo ** 2 * curv > MK4_REFUSE_CURVE_ACCEL
+      refuse_alert = (self.eps_refuse_counter > MK4_REFUSE_ALERT_FRAMES or
+                      (cornering and self.eps_refuse_counter > MK4_REFUSE_CURVE_FRAMES))
+      ret.steerFaultTemporary |= refuse_alert and self.frames_since_grab > MK4_REFUSE_GRAB_HOLDOFF
 
     ret.steerFaultTemporary |= self.steer_fault_temporary_counter > 100
 
