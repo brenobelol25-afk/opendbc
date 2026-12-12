@@ -9,8 +9,10 @@ short moment, the same way an override hand-back does, so the EPS can re-handsha
 All counts are in carcontroller frames (100 Hz).
 """
 
-STUCK_FRAMES = 150    # EPS refusing (A_RX != 1) this long while we request -> release once
-QUIET_FRAMES = 50     # ...only if driver torque stayed below the override threshold for the last 0.5 s
+# h6-flex-v7: 150 -> 40 and 50 -> 30. Every refusal on routes 9969304f80/7733a98948 (52 of them) ended right after
+# the 0.3 s release, so waiting 1.5 s first only lengthened the gap with no steering. Gap ~1.8 s -> ~0.7 s.
+STUCK_FRAMES = 40     # EPS refusing (A_RX != 1) this long while we request -> release once
+QUIET_FRAMES = 30     # ...only if driver torque stayed below the override threshold for the last 0.3 s
 RELEASE_FRAMES = 30   # request released for 0.3 s
 MAX_ATTEMPTS = 3      # then give up until the EPS obeys again (the 2 s steerFaultTemporary warning stays)
 

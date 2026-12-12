@@ -7,6 +7,7 @@ from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.vehicle_model import VehicleModel
 from opendbc.car.gwm import gwmcan
 from opendbc.car.gwm.mk4_rearm import Mk4EpsRearm
+from opendbc.car.gwm.mk4_long import mk4_accel_comp
 from opendbc.car.gwm.values import CarControllerParams, CAR
 
 SteerControlType = structs.CarParams.SteerControlType
@@ -298,6 +299,9 @@ class CarController(CarControllerBase):
       if self.CP.openpilotLongitudinalControl:
         standstill = actuators.longControlState == LongCtrlState.stopping
         self.accel = float(np.clip(actuators.accel, CarControllerParams.ACCEL_MIN, CarControllerParams.ACCEL_MAX))
+        if self.is_mk4:
+          # h6-flex-v7: the car over-delivers small brakes / firm accel; ask for what it actually needs
+          self.accel = mk4_accel_comp(self.accel)
         if self.accel < 0:
           accel = - abs(self.accel / CarControllerParams.ACCEL_MIN)
         else:

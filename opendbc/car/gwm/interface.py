@@ -23,7 +23,10 @@ MK4_GRAB_HOLD_FRAMES = 150    # ~1.5 s: keep treating the wheel as hands-on afte
 # Threshold clears the ~0.6 deg false-fire band (and ~2.4 deg actuator-delay lag) with margin; the clip
 # keeps |applied-meas| <= MK4_ANGLE_ERROR_MAX (4°), so this fires near the clip rail when EPS is not obeying.
 MK4_ANGLE_TRACK_ERR = 3.0     # deg; |steeringAngleDeg - applied apply_angle| above this = wheel off command
-MK4_REFUSE_ALERT_FRAMES = 200  # h6-flex-v1: 2 s @100 Hz of EPS refusal while steering -> warn the driver
+# h6-flex-v7: 200 -> 50. The re-arm (mk4_rearm.py) ends each refusal in ~1.8 s, so a 2 s threshold never fired:
+# route 7733a98948 had 43 silent 1.8 s refusals in 44 min (the driver felt the wheel "let go" in curves at night).
+MK4_REFUSE_ALERT_FRAMES = 50   # 0.5 s @100 Hz of EPS refusal while steering -> warn the driver
+MK4_REFUSE_GRAB_HOLDOFF = 150  # ...unless the driver grabbed the wheel in the last 1.5 s (normal override hand-back)
 MK4_REFUSE_GRAB_TORQUE = 130   # frames above this (deliberate steering) don't count toward the warning
 
 
@@ -41,6 +44,7 @@ class CarInterface(CarInterfaceBase):
     self.isEPSobeying = True
     self.steer_fault_temporary_counter = 0
     self.eps_refuse_counter = 0
+    self.frames_since_grab = 1000  # h6-flex-v7
     self.recent_grab = 0    # MK4: frames remaining in the hands-on hold-off (see MK4_GRAB_* above)
     self.last_commanded_angle = 0.0    # MK4: last apply_angle, for the tracking-error fault gate
     self.current_personality = 0
@@ -107,11 +111,14 @@ class CarInterface(CarInterfaceBase):
     # Warn whenever the EPS refuses for > 2 s while we ask to steer. A normal driver override releases after
     # ~1.0 s, so it does not reach this; frames with a firm grab (driver steering on purpose) pause the count.
     if self.CP.carFingerprint == CAR.GWM_HAVAL_H6_MK4:
+      grab = abs(ret.steeringTorque) >= MK4_REFUSE_GRAB_TORQUE
+      self.frames_since_grab = 0 if grab else min(self.frames_since_grab + 1, 1000)
       if not (self.lat_active and not self.isEPSobeying):
         self.eps_refuse_counter = 0
-      elif abs(ret.steeringTorque) < MK4_REFUSE_GRAB_TORQUE:
+      elif not grab:
         self.eps_refuse_counter += 1
-      ret.steerFaultTemporary |= self.eps_refuse_counter > MK4_REFUSE_ALERT_FRAMES
+      ret.steerFaultTemporary |= (self.eps_refuse_counter > MK4_REFUSE_ALERT_FRAMES and
+                                  self.frames_since_grab > MK4_REFUSE_GRAB_HOLDOFF)
 
     ret.steerFaultTemporary |= self.steer_fault_temporary_counter > 100
 
