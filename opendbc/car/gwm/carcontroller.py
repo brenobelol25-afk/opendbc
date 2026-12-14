@@ -301,7 +301,7 @@ class CarController(CarControllerBase):
         self.accel = float(np.clip(actuators.accel, CarControllerParams.ACCEL_MIN, CarControllerParams.ACCEL_MAX))
         if self.is_mk4:
           # h6-flex-v7: the car over-delivers small brakes / firm accel; ask for what it actually needs
-          self.accel = mk4_accel_comp(self.accel)
+          self.accel = mk4_accel_comp(self.accel, CS.out.vEgo)
         if self.accel < 0:
           accel = - abs(self.accel / CarControllerParams.ACCEL_MIN)
         else:
