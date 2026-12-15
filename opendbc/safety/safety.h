@@ -34,6 +34,7 @@
 #include "opendbc/safety/modes/psa.h"
 #include "opendbc/safety/modes/byd.h"
 #include "opendbc/safety/modes/hyundai_canfd.h"
+#include "opendbc/safety/modes/gwm.h"
 
 static bool GET_BIT(const CANPacket_t *msg, uint32_t b) {
   return ((msg->data[b / 8U] >> (b % 8U)) & 0x1U) != 0U;
@@ -316,9 +317,21 @@ static void disengage_on_press(bool pressed, bool *pressed_prev, bool while_held
 
 static void generic_rx_checks(void) {
   safety.gas_pressed_prev = safety.gas_pressed;
-  // brake and regen also exit controls while held and moving
-  disengage_on_press(safety.brake_pressed, &safety.brake_pressed_prev, safety.vehicle_moving);
-  disengage_on_press(safety.regen_braking, &safety.regen_braking_prev, safety.vehicle_moving);
+  // GWM MK4 op-cruise (MADS): the brake drops ACC in openpilot but keeps lateral allowed. Longitudinal TX is
+  // still rejected in gwm_tx_hook while the brake is pressed. The mode check matters: safety_setup is not reset
+  // when another safety mode is set.
+  bool keep_on_brake = false;
+#ifdef ALLOW_DEBUG
+  keep_on_brake = (safety_setup.current_safety_mode == SAFETY_GWM) && safety_setup.gwm_keep_controls_on_brake;
+#endif
+  if (keep_on_brake) {
+    safety.brake_pressed_prev = safety.brake_pressed;
+    safety.regen_braking_prev = safety.regen_braking;
+  } else {
+    // brake and regen also exit controls while held and moving
+    disengage_on_press(safety.brake_pressed, &safety.brake_pressed_prev, safety.vehicle_moving);
+    disengage_on_press(safety.regen_braking, &safety.regen_braking_prev, safety.vehicle_moving);
+  }
   disengage_on_press(safety.steering_disengage, &safety.steering_disengage_prev, false);
 }
 
@@ -357,6 +370,7 @@ static const safety_hook_config safety_hook_registry[] = {
   {SAFETY_HYUNDAI_CANFD, &hyundai_canfd_hooks},
 #ifdef ALLOW_DEBUG
   {SAFETY_MG, &mg_hooks},
+  {SAFETY_GWM, &gwm_hooks},  // debug-only like the other community ports (its MK4 flags are read only with ALLOW_DEBUG)
   {SAFETY_CHRYSLER_CUSW, &chrysler_cusw_hooks},
   {SAFETY_PSA, &psa_hooks},
   {SAFETY_BYD, &byd_hooks},

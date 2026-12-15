@@ -42,6 +42,7 @@
 #define SAFETY_PSA 31U
 #define SAFETY_BYD 35U
 #define SAFETY_MG 38U
+#define SAFETY_GWM 39U
 #endif
 
 #define GET_FLAG(value, mask) (((value) & (mask)) == (mask))
@@ -337,6 +338,8 @@ typedef struct {
   bool tesla_autopark;
   bool tesla_autopark_prev;
 
+  bool gwm_gear_stalk_down_prev;     // MK4 op-cruise: last gentle-DOWN stalk bit
+
   bool volkswagen_set_button_prev;
   bool volkswagen_resume_button_prev;
   bool volkswagen_brake_pedal_switch;
@@ -389,6 +392,10 @@ typedef struct {
 
   bool volkswagen_longitudinal;
   bool volkswagen_meb_alt_crc;
+
+  bool gwm_op_cruise;                // MK4: openpilot owns the cruise loop, arms on the gentle-DOWN stalk
+  bool gwm_angle_control;            // MK4: angle steering command instead of MK3 torque
+  bool gwm_keep_controls_on_brake;   // MK4 op-cruise (MADS): brake drops ACC in openpilot, keeps lateral allowed
 } SafetySetup;
 
 typedef struct {
@@ -420,5 +427,6 @@ extern const safety_hooks volkswagen_pq_hooks;
 extern const safety_hooks psa_hooks;
 extern const safety_hooks byd_hooks;
 extern const safety_hooks mg_hooks;
+extern const safety_hooks gwm_hooks;
 
 #endif  // SAFETY_DECLARATIONS_H
