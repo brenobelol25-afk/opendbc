@@ -292,8 +292,11 @@ def get_checksum_state(dbc_name: str) -> ChecksumState | None:
     return ChecksumState(SignalType.MG_CHECKSUM, mg_checksum, mg_setup_signal, checksum_pattern=r"Chksm|^ChLKARespToqPVHSC2$")
   elif dbc_name.startswith("gwm_haval_h6"):
     # only the CRCs gwm.h checks on RX; the other blocks keep their values from the car code (gwmcan.py)
+    # The parser keeps the pre-1.0 GWM behaviour (no counter/checksum validation in openpilot): several GWM DBC
+    # COUNTER fields are not live counters on the H6 MK4 (BRAKE2 0x120 stays 0 -> "Unknown Vehicle Variant" on
+    # route 36ea3aa7e4). The panda safety still validates the RX checks it relies on.
     return ChecksumState(SignalType.GWM_CHECKSUM, gwm_checksum, checksum_pattern=r"^(CRC_X2D|CRC_X7F|B_CRC_X61|CRC2)$",
-                         checksum_fields=GWM_PACKER_CRC_FIELDS)
+                         checksum_fields=GWM_PACKER_CRC_FIELDS, ignore_checksum=True, ignore_counter=True)
   elif dbc_name == "rivian_primary_actuator":
     return ChecksumState(SignalType.RIVIAN_CHECKSUM, rivian_checksum, rivian_setup_signal, checksum_pattern=r"_Checksum$")
   return None
