@@ -377,8 +377,10 @@ class CarController(CarControllerBase):
           # Follow dashes: map personality 1..3 -> OEM 1..4; only update latch on change.
           # Default to 3 if HUD has not published bars yet — OEM dist 0 = "disabled" (no ICC icon).
           if hud.leadDistanceBars > 0:
-            # h6-flex-v6: bars are the wheel follow-distance level 1..4 -> OEM dashes 1..4 one-to-one
-            new_follow = min(int(hud.leadDistanceBars), 4)
+            # h6-flex-v12: bars are the wheel follow-distance level 1..4. Never send 1 dash: the stock camera only
+            # pairs 1 dash with byte17/19 bit7 clear, and with our ACC-active bits set the cluster drops the set
+            # speed (route 1df590cc4a, ~85% at 1 dash -> no set speed; v5 aggressive likewise). Levels 1-2 -> 2.
+            new_follow = min(max(int(hud.leadDistanceBars), 2), 4)
             if self.acc_cluster_follow is None or new_follow != self.acc_cluster_follow:
               self.acc_cluster_follow = new_follow
           if self.acc_cluster_follow is None:
