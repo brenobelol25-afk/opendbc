@@ -241,8 +241,10 @@ class CarController(CarControllerBase):
         # MK3 (torque path) is unaffected.
         if self.CP.carFingerprint == CAR.GWM_HAVAL_H6_MK4 and lat_active:
           eps_obeying = int(CS.eps_stock_values.get("A_RX_STEER_REQUESTED", 1)) == 1
-          err_max = (CarControllerParams.MK4_ANGLE_ERROR_MAX if eps_obeying
-                     else CarControllerParams.MK4_ANGLE_ERROR_MAX_NOT_OBEYING)
+          err_obeying = float(np.interp(float(CS.out.vEgoRaw) * CV.MS_TO_KPH,
+                                        [CarControllerParams.MK4_ANGLE_ERROR_V_LO, CarControllerParams.MK4_ANGLE_ERROR_V_HI],
+                                        [CarControllerParams.MK4_ANGLE_ERROR_MAX_LOW, CarControllerParams.MK4_ANGLE_ERROR_MAX]))
+          err_max = err_obeying if eps_obeying else CarControllerParams.MK4_ANGLE_ERROR_MAX_NOT_OBEYING
           apply_angle = float(np.clip(apply_angle,
                                       CS.out.steeringAngleDeg - err_max,
                                       CS.out.steeringAngleDeg + err_max))

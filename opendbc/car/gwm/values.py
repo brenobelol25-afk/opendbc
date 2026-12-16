@@ -35,7 +35,10 @@ class CarControllerParams:
   # h6-flex-v1: 0.6/1.0 (30/50 deg/s) was too slow to unwind at the exit of city curves: on the 2027 flex
   # route fc843a8661 seg 7 the model asked 60->0 deg in ~1 s at 30 kph, the wheel trailed ~30 deg behind and
   # the car kept turning into the inside curb. Doubled, still well under panda's VM jerk limit.
-  MK4_ANGLE_RATE_LOW = 1.2       # <= MK4_ANGLE_RATE_V_LO (60 deg/s)
+  # h6-flex-v11: 1.2 -> 2.5 (125 deg/s). Route 01498f8d7a 09:03-09:07 (sharp right turn at 15 kph): the model
+  # asked ~150 deg/s to unwind, the command crawled at ~45 deg/s and the driver had to take over. Low-speed
+  # wobble is handled by the banded smoother (v2), and panda's VM jerk check allows far more at these speeds.
+  MK4_ANGLE_RATE_LOW = 2.5       # <= MK4_ANGLE_RATE_V_LO (125 deg/s)
   MK4_ANGLE_RATE_HIGH = 2.0      # >= MK4_ANGLE_RATE_V_HI (matches ANGLE_LIMITS.MAX_ANGLE_RATE)
   MK4_ANGLE_RATE_V_LO = 25.0     # kph
   MK4_ANGLE_RATE_V_HI = 45.0     # kph
@@ -47,7 +50,13 @@ class CarControllerParams:
   # without throttling normal steering: p99 of obeying command-vs-wheel error is 3.0 deg, so 4.0 caps
   # <0.2% of normal-driving frames (offline-validated on drives ce-5/6/8/10). NOT an override cure —
   # the limp's trigger isn't the error magnitude — just a windup limiter that complements the A_RX fault.
-  MK4_ANGLE_ERROR_MAX = 4.0  # deg
+  MK4_ANGLE_ERROR_MAX = 4.0  # deg, at and above MK4_ANGLE_ERROR_V_HI
+  # h6-flex-v11: the EPS moves the wheel at ~12 deg/s per deg of command lead (route 01498f8d7a, obeying, hands
+  # off), so a 4 deg cap also caps the wheel at ~50 deg/s -- too slow to wind/unwind tight city turns. Allow
+  # more lead at low speed; the highway (where the limp windup this cap targets happens) keeps 4 deg.
+  MK4_ANGLE_ERROR_MAX_LOW = 10.0  # deg, at and below MK4_ANGLE_ERROR_V_LO (~120 deg/s wheel)
+  MK4_ANGLE_ERROR_V_LO = 25.0     # kph
+  MK4_ANGLE_ERROR_V_HI = 45.0     # kph
   # When A_RX_STEER_REQUESTED != 1 (EPS override/limp/not-granting), hold a tight band around the wheel so
   # we don't keep commanding large opposite angles into a non-executing EPS (route 00000002 seg14/26:
   # softDisable with desired vs wheel opposite-signed while torque was low).
