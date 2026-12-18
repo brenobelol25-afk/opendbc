@@ -411,7 +411,11 @@ class CarController(CarControllerBase):
           # Default to 3 if HUD has not published bars yet — OEM dist 0 = "disabled" (no ICC icon).
           if hud.leadDistanceBars > 0:
             # h6-flex-v6: bars are the wheel follow-distance level 1..4 -> OEM dashes 1..4 one-to-one
-            new_follow = min(int(hud.leadDistanceBars), 4)
+            # h6-flex-v14: never 1 dash. The set speed only shows with 2+ dashes: in route f00622dfbf it appeared
+            # exactly while the driver touched the gas (we then pass the camera's 2 dashes) and vanished again
+            # with our 1 dash. (v12 already did this; it was dropped while chasing the parking brake, which
+            # turned out to be unrelated -- it also happened on v11/v13 without this.)
+            new_follow = min(max(int(hud.leadDistanceBars), 2), 4)
             if self.acc_cluster_follow is None or new_follow != self.acc_cluster_follow:
               self.acc_cluster_follow = new_follow
           if self.acc_cluster_follow is None:
