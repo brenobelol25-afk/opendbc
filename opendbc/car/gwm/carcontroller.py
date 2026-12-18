@@ -78,6 +78,7 @@ class CarController(CarControllerBase):
     self.apply_angle_last = 0.0
     self.eps_rearm = Mk4EpsRearm()
     self.steer_counter = None  # h6-flex-v13: own STEER_CMD counter (see create_steer_command_angle)
+    self.speed_real_last = 0  # h6-flex-v13: last non-zero camera SPEED_REAL (see ACC command)
     self.brake_req = False
     self.smooth_angle = 0.0
     self.CAN = gwmcan.CanBus(CP)
@@ -198,8 +199,9 @@ class CarController(CarControllerBase):
     # (0x12) never did this. So while openpilot drives the speed and the car is moving, ask the camera to
     # drop back to standby. Never at standstill: dropping a hold there is what sets the EPB.
     camera_engaged = self.is_mk4 and CS.acc_stock_raw is not None and (CS.acc_stock_raw[18] & 0x38) == 0x18
-    send_cam_cancel = (self.is_mk4 and self.CP.openpilotLongitudinalControl and CC.longActive and camera_engaged
-                       and CS.out.vEgo > MK4_CAM_CANCEL_MIN_SPEED and self.frame % MK4_CAM_CANCEL_PERIOD == 0)
+    # Removed after drive 67412e9b70: 71 injected cancels over 18 s, the camera stayed engaged (0x1a) and the
+    # parking brake still came on later -- the camera ignores it. Kept only as a documented dead end.
+    send_cam_cancel = False and camera_engaged and CS.out.vEgo > MK4_CAM_CANCEL_MIN_SPEED and self.frame % MK4_CAM_CANCEL_PERIOD == 0
 
     # Increment counter so cancel is prioritized even without openpilot longitudinal
     if CC.cruiseControl.cancel or send_cam_cancel:
@@ -347,10 +349,22 @@ class CarController(CarControllerBase):
             self.regen_brake = True
           elif self.accel >= MK4_REGEN_OFF_MS2:
             self.regen_brake = False
+        # h6-flex-v13: SPEED_REAL (0x143 byte 14) is copied from the camera. When the camera's own ACC gives
+        # up during a standstill hold (0x2AB b18 -> 0x08, its BRAKE_OR_GAS_REQ 25 -> 4) it zeroes this byte,
+        # and with that the car secures itself with the parking brake (red P) even though openpilot is
+        # still holding it. Zero only reached the car at standstill under openpilot in the drives that
+        # showed the P (07af31d545, f09dcdb47f, 67412e9b70). While openpilot drives the speed keep the
+        # last non-zero value instead.
+        stock_long = CS.longitudinal_stock_values
+        if self.is_mk4:
+          if stock_long["SPEED_REAL"] != 0:
+            self.speed_real_last = stock_long["SPEED_REAL"]
+          elif CC.longActive and self.speed_real_last:
+            stock_long = dict(stock_long, SPEED_REAL=self.speed_real_last)
         can_sends.append(gwmcan.create_longitudinal_command(
           self.packer,
           self.CAN,
-          longitudinal_stock_values=CS.longitudinal_stock_values,
+          longitudinal_stock_values=stock_long,
           accel=accel,
           active=CC.longActive,
           standstill=standstill,
