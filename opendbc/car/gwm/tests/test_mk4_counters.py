@@ -20,6 +20,17 @@ class TestMk4Counters(unittest.TestCase):
       self.assertEqual(dat[15] & 0x0F, (cam + 1) % 15)  # COUNTER_1
       self.assertEqual(dat[23] & 0x0F, (cam + 1) % 15)  # COUNTER_2
 
+  def test_own_counter_ignores_stale_camera(self):
+    # h6-flex-v13: a caller-supplied counter wins over the (possibly stale/repeated) camera counter
+    packer = CANPacker('gwm_haval_h6_mk4_generated')
+    can = CanBus(None, fingerprint={0: {}, 1: {}, 2: {}})
+    c = 13
+    for _ in range(40):
+      c = gwmcan.next_counter(c)
+      dat = gwmcan.create_steer_command_angle(packer, can, CAMERA_STEER | {"COUNTER_1": 5}, 1.0, True, counter=c)[1]
+      self.assertEqual(dat[15] & 0x0F, c)
+      self.assertEqual(dat[23] & 0x0F, c)
+
 
 if __name__ == "__main__":
   unittest.main()

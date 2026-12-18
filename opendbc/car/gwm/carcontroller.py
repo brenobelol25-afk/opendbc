@@ -77,6 +77,7 @@ class CarController(CarControllerBase):
     self.apply_torque_last = 0
     self.apply_angle_last = 0.0
     self.eps_rearm = Mk4EpsRearm()
+    self.steer_counter = None  # h6-flex-v13: own STEER_CMD counter (see create_steer_command_angle)
     self.brake_req = False
     self.smooth_angle = 0.0
     self.CAN = gwmcan.CanBus(CP)
@@ -261,12 +262,17 @@ class CarController(CarControllerBase):
           apply_angle = float(np.clip(apply_angle,
                                       CS.out.steeringAngleDeg - err_max,
                                       CS.out.steeringAngleDeg + err_max))
+        if self.steer_counter is None:
+          self.steer_counter = gwmcan.next_counter(CS.camera_stock_values["COUNTER_1"])
+        else:
+          self.steer_counter = gwmcan.next_counter(self.steer_counter)
         can_sends.append(gwmcan.create_steer_command_angle(
           self.packer,
           self.CAN,
           camera_stock_values=CS.camera_stock_values,
           apply_angle=apply_angle,
           lat_active=lat_active,
+          counter=self.steer_counter,
         ))
         self.apply_angle_last = apply_angle
 

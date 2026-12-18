@@ -25,7 +25,8 @@ def next_counter(counter) -> int:
   return (int(counter) + 1) % 15
 
 
-def create_steer_command_angle(packer, CAN: CanBus, camera_stock_values, apply_angle: float, lat_active: bool):
+def create_steer_command_angle(packer, CAN: CanBus, camera_stock_values, apply_angle: float, lat_active: bool,
+                               counter: int | None = None):
   """MK4: STEER_CMD with 14-bit STEER_REQUEST angle and two independent CRCs.
 
   Encoding (from DBC: factor=0.1, offset=-779.6):
@@ -44,7 +45,10 @@ def create_steer_command_angle(packer, CAN: CanBus, camera_stock_values, apply_a
   # rejects (it never grants authority, A_RX_STEER_REQUESTED stays != 1, wheel never moves).
   # Just clip to the representable physical range and let the packer build the 14-bit raw.
   steer_request = float(np.clip(apply_angle, -779.6, 16383 * 0.1 - 779.6))
-  new_counter = next_counter(camera_stock_values["COUNTER_1"])
+  # h6-flex-v13: the caller passes its own running counter. Deriving it from the latest camera frame
+  # repeated/skipped counters whenever our 50 Hz send drifted into phase with the camera's 50 Hz frames,
+  # and the EPS drops the steering request on those (37 of 42 spontaneous refusals in 6 routes).
+  new_counter = int(counter) if counter is not None else next_counter(camera_stock_values["COUNTER_1"])
 
   if lat_active:
     angle_enable = 0x3F  # EPS executes the angle command
