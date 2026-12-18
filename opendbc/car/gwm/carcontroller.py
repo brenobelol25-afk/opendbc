@@ -64,6 +64,9 @@ MK4_REGEN_OFF_MS2 = 0.05
 # h6-flex-v5 brake-request hysteresis (replay: request flips 36/min -> ~8/min, mostly real braking)
 MK4_BRAKE_ON_MS2 = -0.15
 MK4_BRAKE_OFF_MS2 = -0.03
+# h6-flex-v13: camera-ACC standby request (see CarController.update)
+MK4_CAM_CANCEL_MIN_SPEED = 3.0  # m/s (~11 km/h): only while clearly moving
+MK4_CAM_CANCEL_PERIOD = 25      # frames @100 Hz -> one cancel frame every 0.25 s while the camera stays engaged
 
 
 class CarController(CarControllerBase):
@@ -187,8 +190,18 @@ class CarController(CarControllerBase):
     else:
       lat_active = CC.latActive and abs(CS.out.steeringTorque) < MAX_USER_TORQUE
 
+    # h6-flex-v13: under openpilot longitudinal the camera's own ACC sometimes engages too (it sees the
+    # driver's stalk/buttons). If it is still engaged when the car stops, it runs its own standstill hold;
+    # when that hold faults (0x2AB b18 0x1a -> 0x08, routes f09dcdb47f min 8, 07af31d545 min 19) the car
+    # secures itself with the parking brake (red P, EPB motor noises). Stops with the camera in standby
+    # (0x12) never did this. So while openpilot drives the speed and the car is moving, ask the camera to
+    # drop back to standby. Never at standstill: dropping a hold there is what sets the EPB.
+    camera_engaged = self.is_mk4 and CS.acc_stock_raw is not None and (CS.acc_stock_raw[18] & 0x38) == 0x18
+    send_cam_cancel = (self.is_mk4 and self.CP.openpilotLongitudinalControl and CC.longActive and camera_engaged
+                       and CS.out.vEgo > MK4_CAM_CANCEL_MIN_SPEED and self.frame % MK4_CAM_CANCEL_PERIOD == 0)
+
     # Increment counter so cancel is prioritized even without openpilot longitudinal
-    if CC.cruiseControl.cancel:
+    if CC.cruiseControl.cancel or send_cam_cancel:
       counter = gwmcan.next_counter(CS.steer_and_ap_stalk_msg['COUNTER'])
       can_sends.append(gwmcan.create_buttons_command(
         self.packer,
