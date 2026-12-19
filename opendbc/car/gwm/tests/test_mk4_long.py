@@ -12,7 +12,7 @@ def test_never_amplifies_and_keeps_sign():
 
 def test_gas_scaled_by_speed():
   assert abs(mk4_accel_comp(0.4, 15 / 3.6) - 0.4 / 1.7) < 1e-6   # town: car over-delivers 1.7x
-  assert abs(mk4_accel_comp(0.4, 80 / 3.6) - 0.4) < 1e-6         # highway: no change
+  assert abs(mk4_accel_comp(0.4, 80 / 3.6) - 0.4 / 1.35) < 1e-6  # highway: still ~1.35x (v15)
 
 
 def test_monotonic():

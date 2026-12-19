@@ -99,6 +99,12 @@ class CarState(CarStateBase):
     # and blocked engagement. 0 only ever appears as a 1-frame boot transient in healthy logs.
     ret.accFaulted = bool(cp_cam.vl["ACC"]["CRUISE_STATE_2"] == 0)
     ret.cruiseState.speed = cp_cam.vl["ACC"]["ACC_SPEED_SELECTION"] * CV.KPH_TO_MS
+    if self.CP.openpilotLongitudinalControl and cp_cam.vl["ACC"]["CRUISE_STATE_2"] != 3:
+      # h6-flex-v15: the camera only tracks the wheel +/- buttons while its own ACC is active (state 3). When it
+      # falls back to standby (2) under openpilot it freezes its number and the buttons seemed dead until the
+      # driver re-armed (route dbae7f9ac2 min 54/90: 7 presses ignored at 90 km/h). Report no car set speed then,
+      # so openpilot steps its own (VCruiseHelper, 5 km/h per press like the car).
+      ret.cruiseState.speed = -1
     if not self.CP.openpilotLongitudinalControl:
       # stock-long: ACC_SPEED_SELECTION hasn't been validated as the true OEM setpoint in this mode,
       # so keep the sentinel rather than surface a possibly-bogus set speed

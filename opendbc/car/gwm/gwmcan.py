@@ -366,6 +366,10 @@ def create_acc_cluster_mk4(CAN: CanBus, acc_stock_raw: bytes, set_speed_kph: flo
     b[21] = (b[21] & ~0x07) | dist | 0x20
     # Vmax chrome assist (common on stock activated frames)
     b[17] = b[17] | 0x80
+    # h6-flex-v15: byte5 carries the camera's notices (0x04/0x08/0x10... while its own ACC sits in standby under
+    # openpilot); with any of them set the cluster drops the set speed. Stock activated frames carry 0x00/0x80
+    # (route 9b9bc5be12: 299/301 frames). This half of the frame (bytes 0-7) has no checksum.
+    b[5] &= 0x80
   elif cancel_demote:
     # Quiet-cancel grace (~2 s after disengage): the camera steps 0x1a -> 0x0a (~0.1 s) -> 0x12
     # (~1.7 s) and the cluster dual-beeps — one beep per transition (routes 1f/20, identical with
