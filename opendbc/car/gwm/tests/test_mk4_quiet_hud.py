@@ -202,13 +202,13 @@ if __name__ == "__main__":
   unittest.main()
 
 
-def test_cluster_clears_camera_notice_when_active():
-  # h6-flex-v15: camera standby notices in byte5 hide the set speed on the cluster
+def test_cluster_keeps_car_graphics_when_active():
+  # h6-flex-v17: byte5 carries the surrounding-car graphics; never touch it
   from opendbc.car.gwm import gwmcan
   from opendbc.car.gwm.gwmcan import CanBus
   can = CanBus(None, fingerprint={0: {}, 1: {}, 2: {}})
   raw = bytearray(64); raw[5] = 0x84; raw[18] = 0x12
   out = gwmcan.create_acc_cluster_mk4(can, bytes(raw), set_speed_kph=90, follow_dashes=2, cruise_active=True)[1]
-  assert out[5] == 0x80 and out[22] == 90
+  assert out[5] == 0x84 and out[22] == 90
   out = gwmcan.create_acc_cluster_mk4(can, bytes(raw), set_speed_kph=90, follow_dashes=2, cruise_active=False)[1]
   assert out[5] == 0x84
