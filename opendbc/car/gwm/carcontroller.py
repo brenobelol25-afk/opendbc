@@ -420,7 +420,11 @@ class CarController(CarControllerBase):
               self.acc_cluster_follow = new_follow
           if self.acc_cluster_follow is None:
             self.acc_cluster_follow = 3
-          follow = self.acc_cluster_follow
+          # h6-flex-v18: leave the camera's own dash count on the cluster. In v8/v9 (car graphics fine) our frame
+          # matched the camera's byte21 98% of the time; since v14 we forced 2 dashes against the camera's 1
+          # (route 05598090a9: 99% mismatch) and the surrounding-car graphics vanished as soon as openpilot engaged.
+          # The set speed is read on the comma screen now (v16), so the 2-dash workaround is no longer needed.
+          follow = None
         else:
           self.acc_cluster_set_kph = None
           self.acc_cluster_follow = None
