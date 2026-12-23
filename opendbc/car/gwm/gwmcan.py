@@ -103,7 +103,8 @@ def create_steer_command(packer, CAN: CanBus, camera_stock_values, steer: float,
   return packer.make_can_msg("STEER_CMD", CAN.main, values)
 
 
-def create_longitudinal_command(packer, CAN, longitudinal_stock_values, accel, active, standstill, is_mk4: bool, regen: bool = False, braking: bool | None = None, longitudinal_stock_raw: bytes | None = None):
+def create_longitudinal_command(packer, CAN, longitudinal_stock_values, accel, active, standstill, is_mk4: bool, regen: bool = False, braking: bool | None = None, longitudinal_stock_raw: bytes | None = None,
+                                hold_counts: float | None = None):
   # the powertrain brake-vs-gas state fields were renamed in the MK4 DBC; the MK3 DBC still calls
   # them BYPASSME_1 / BYPASS_ACC2 — reading the MK4 names unconditionally raised KeyError on MK3
   # (same crash class create_buttons_command already guards against, in the other direction)
@@ -137,6 +138,11 @@ def create_longitudinal_command(packer, CAN, longitudinal_stock_values, accel, a
       brake_cmd = -41
     else:
       accel_cmd = np.interp(accel, [0.25, 1], [0, 4577])
+  if is_mk4 and active and braking and hold_counts is not None:
+    # h6-flex-v20: standstill hold as the camera's ACC sends it (REQ 25, brake down to -81, STANDSTILL below)
+    brake_or_gas = 25
+    brake_cmd = -41 - round(hold_counts)
+    accel_cmd = 0
   values |= {"BRAKE_OR_GAS_REQ": brake_or_gas, "BRAKE_CMD": brake_cmd, "GAS_CMD": accel_cmd}
 
   if is_mk4:

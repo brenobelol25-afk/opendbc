@@ -64,6 +64,12 @@ MK4_REGEN_OFF_MS2 = 0.05
 # h6-flex-v5 brake-request hysteresis (replay: request flips 36/min -> ~8/min, mostly real braking)
 MK4_BRAKE_ON_MS2 = -0.15
 MK4_BRAKE_OFF_MS2 = -0.03
+# h6-flex-v20: standstill hold the way the camera's own ACC does it (REQ 25 + STANDSTILL, brake ramped to the stock
+# hold level). With our plain brake request (REQ 13, BRAKE_CMD -54) the car let go after 7-36 s in some stops and set
+# the parking brake (red P). Idea and stock values from gbretas/opendbc da98e2b (stock hold reaches -81).
+MK4_HOLD_SPEED = 0.3        # m/s
+MK4_HOLD_COUNTS = 40.       # brake counts below the released value (-41): -81, the camera's hold
+MK4_HOLD_RATE = 10.         # counts/s ramp from what was asked when the car stopped
 # h6-flex-v13: camera-ACC standby request (see CarController.update)
 MK4_CAM_CANCEL_MIN_SPEED = 3.0  # m/s (~11 km/h): only while clearly moving
 MK4_CAM_CANCEL_PERIOD = 25      # frames @100 Hz -> one cancel frame every 0.25 s while the camera stays engaged
@@ -78,6 +84,7 @@ class CarController(CarControllerBase):
     self.apply_angle_last = 0.0
     self.eps_rearm = Mk4EpsRearm()
     self.steer_counter = None  # h6-flex-v13: own STEER_CMD counter (see create_steer_command_angle)
+    self.hold_counts = 0.  # h6-flex-v20: standstill hold brake (0 when not holding)
     self.speed_real_last = 0  # h6-flex-v13: last non-zero camera SPEED_REAL (see ACC command)
     self.brake_req = False
     self.smooth_angle = 0.0
@@ -361,9 +368,18 @@ class CarController(CarControllerBase):
             self.speed_real_last = stock_long["SPEED_REAL"]
           elif CC.longActive and self.speed_real_last:
             stock_long = dict(stock_long, SPEED_REAL=self.speed_real_last)
+        hold = False
+        if self.is_mk4:
+          if CC.longActive and standstill and braking and abs(CS.out.vEgo) < MK4_HOLD_SPEED:
+            asked = max(0., -accel * (107 - 41))  # counts our plain brake request would use
+            self.hold_counts = min(MK4_HOLD_COUNTS, max(1., asked, self.hold_counts + MK4_HOLD_RATE * 0.02))
+            hold = True
+          else:
+            self.hold_counts = 0.
         can_sends.append(gwmcan.create_longitudinal_command(
           self.packer,
           self.CAN,
+          hold_counts=self.hold_counts if hold else None,
           longitudinal_stock_values=stock_long,
           accel=accel,
           active=CC.longActive,

@@ -29,3 +29,23 @@ def test_hard_braking_unchanged():
 def test_small_brake_becomes_coast():
   # -0.16 used to cross the -0.15 brake-request threshold; now it stays in the coast band
   assert mk4_accel_comp(-0.16) > -0.15
+
+
+def test_standstill_hold_uses_stock_hold_request():
+  # h6-flex-v20: at a standstill the MK4 holds like the camera's ACC: REQ 25, STANDSTILL, brake down to -81
+  from opendbc.can.packer import CANPacker
+  from opendbc.can.parser import CANParser  # noqa: F401
+  from opendbc.car.gwm import gwmcan
+  from opendbc.car.gwm.gwmcan import CanBus
+  from opendbc.can.dbc import DBC
+  packer = CANPacker('gwm_haval_h6_mk4_generated')
+  can = CanBus(None, fingerprint={0: {}, 1: {}, 2: {}})
+  M = DBC('gwm_haval_h6_mk4_generated').addr_to_msg[0x143]
+  stock = {n: 0 for n in M.sigs}
+  stock["BRAKE_OR_GAS_REQ"] = 8
+  dat = gwmcan.create_longitudinal_command(packer, can, stock, -0.2, True, True, True, regen=True, braking=True,
+                                           longitudinal_stock_raw=bytes(64), hold_counts=40.)[1]
+  assert dat[9] & 0x1F == 25 and dat[13] - 181 == -81 and (dat[12] >> 5) & 1 == 1
+  dat = gwmcan.create_longitudinal_command(packer, can, stock, -0.2, True, True, True, regen=True, braking=True,
+                                           longitudinal_stock_raw=bytes(64))[1]
+  assert dat[9] & 0x1F == 13
