@@ -203,6 +203,7 @@ BO_ 683 ACC: 64 XXX
  SG_ COUNTER1 : 123|4@0+ (1,0) [0|15] "" XXX
  SG_ CRC1 : 135|8@0+ (1,0) [0|255] "" XXX
  SG_ CRUISE_STATE_2 : 149|3@0+ (1,0) [0|7] "" XXX
+ SG_ ACC_STATUS_BITS : 146|3@0+ (1,0) [0|7] "" XXX
  SG_ CAR_DISTANCE_SELECTION : 170|3@0+ (1,0) [0|7] "" XXX
  SG_ ACC_SPEED_SELECTION : 183|8@0+ (1,0) [0|255] "Kph" XXX
  SG_ COUNTER2 : 187|4@0+ (1,0) [0|15] "" XXX
@@ -232,6 +233,7 @@ BO_ 849 SEATBELT: 16 XXX
  SG_ SEAT_BELT_DRIVER_STATE2 : 24|1@0+ (1,0) [0|1] "" XXX
  SG_ COUNTER : 59|4@0+ (1,0) [0|15] "" XXX
 
+CM_ SG_ 683 ACC_STATUS_BITS "h6-flex-v21: low bits of byte 18. 2 in every normal state (0x1a/0x12/0x0a/0x2a); 0 when the camera ACC drops out (0x08) and stops obeying ACC_CMD";
 CM_ SG_ 96 GAS_POSITION "0 - 100%";
 CM_ SG_ 96 BRAKE_SIGNAL "1 = BRAKE PRESSED";
 CM_ SG_ 96 ACC_GAS_POSITION "0 - 100% | WHEN ACC REMAINS INFORMATION";

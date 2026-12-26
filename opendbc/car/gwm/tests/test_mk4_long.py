@@ -1,3 +1,4 @@
+import unittest
 import numpy as np
 from opendbc.car.gwm.mk4_long import mk4_accel_comp
 
@@ -49,3 +50,27 @@ def test_standstill_hold_uses_stock_hold_request():
   dat = gwmcan.create_longitudinal_command(packer, can, stock, -0.2, True, True, True, regen=True, braking=True,
                                            longitudinal_stock_raw=bytes(64))[1]
   assert dat[9] & 0x1F == 13
+
+class TestMk4AccDropout(unittest.TestCase):
+  # byte18 of camera ACC (0x2AB): CRUISE_STATE_2 = bits 5..3, ACC_STATUS_BITS = bits 2..0
+  @staticmethod
+  def _split(b):
+    return (b >> 3) & 7, b & 7
+
+  def _drop(self, prev, now):
+    from opendbc.car.gwm.carstate import mk4_acc_dropout
+    return mk4_acc_dropout(self._split(prev)[0], *self._split(now))
+
+  def test_active_to_0x08_is_a_dropout(self):
+    # route ac05687abc min 89: 0x1a -> 0x08 with a lead braking, the car then ignored -3.4 m/s2
+    self.assertTrue(self._drop(0x1a, 0x08))
+    self.assertTrue(self._drop(0x12, 0x08))
+
+  def test_normal_cancel_and_boot_are_not(self):
+    self.assertFalse(self._drop(0x1a, 0x0a))  # driver cancel
+    self.assertFalse(self._drop(0x12, 0x0a))
+    self.assertFalse(self._drop(0x00, 0x08))  # boot transient
+    self.assertFalse(self._drop(0x08, 0x08))
+    self.assertFalse(self._drop(0x1a, 0x12))
+    self.assertFalse(self._drop(0x1a, 0x2a))  # gas override
+
