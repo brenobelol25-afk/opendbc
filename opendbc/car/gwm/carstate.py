@@ -1,4 +1,4 @@
-from opendbc.car import Bus, DT_CTRL, create_button_events, structs
+from opendbc.car import Bus, create_button_events, structs
 from opendbc.can.parser import CANParser
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.interfaces import CarStateBase
@@ -81,7 +81,7 @@ class CarState(CarStateBase):
     self.gesture_fired = False
     # h6-flex-v21: camera ACC drop-out under openpilot long (byte18 0x1a/0x12 -> 0x08), see update()
     self.prev_cruise_state_2 = 0
-    self.acc_dropout_frames = 0
+    self.acc_dropout = False
 
   def update(self, can_parsers) -> structs.CarState:
     cp = can_parsers[Bus.main]
@@ -107,19 +107,22 @@ class CarState(CarStateBase):
     # and blocked engagement. 0 only ever appears as a 1-frame boot transient in healthy logs.
     ret.accFaulted = bool(cp_cam.vl["ACC"]["CRUISE_STATE_2"] == 0)
     if self.CP.carFingerprint == CAR.GWM_HAVAL_H6_MK4 and self.CP.openpilotLongitudinalControl:
-      # h6-flex-v21: route ac05687abc min 89 (and min 6): with a lead braking hard the camera's own ACC dropped
-      # out (byte18 0x1a -> 0x08: CRUISE_STATE_2 1 with the status bits cleared) and from then on the car ignored
+      # h6-flex-v21/v22: route ac05687abc min 89: with a lead braking hard the camera's own ACC dropped out (byte18
+      # 0x1a -> 0x08: CRUISE_STATE_2 1 with the status bits cleared) and while it stays there the car ignores
       # ACC_CMD -- openpilot asked -1.5..-3.4 m/s2 for 5 s and the car slowed at -0.2 until the driver braked.
-      # A normal cancel is 0x1a -> 0x0a (status bits 2) and boot is 0x00 -> 0x08, so only a drop from an active or
-      # standby state with the bits cleared counts. Report it as an ACC fault for 2 s: openpilot then disengages
-      # with the loud take-control alert instead of silently keeping a plan the car no longer follows.
+      # v22: the v21 drives (routes 0000000c/0000000d) showed the camera does this on its own about every 7 min,
+      # for 1-18 s, with or without a lead and even with openpilot off (also in v12-v20 logs). Reporting it as
+      # accFaulted disengaged steering mid-curve every time, so it is now only flagged here (stockFcw, which raises
+      # no alert by itself); selfdrived warns "BRAKE!" only when openpilot actually needs to brake meanwhile.
+      # A normal cancel is 0x1a -> 0x0a (status bits 2) and boot is 0x00 -> 0x08, so neither counts.
       cs2 = cp_cam.vl["ACC"]["CRUISE_STATE_2"]
-      if mk4_acc_dropout(self.prev_cruise_state_2, cs2, cp_cam.vl["ACC"]["ACC_STATUS_BITS"]):
-        self.acc_dropout_frames = int(2.0 / DT_CTRL)
+      bits = cp_cam.vl["ACC"]["ACC_STATUS_BITS"]
+      if mk4_acc_dropout(self.prev_cruise_state_2, cs2, bits):
+        self.acc_dropout = True
+      elif cs2 != 1 or bits != 0:
+        self.acc_dropout = False
       self.prev_cruise_state_2 = cs2
-      if self.acc_dropout_frames > 0:
-        self.acc_dropout_frames -= 1
-        ret.accFaulted = True
+      ret.stockFcw = self.acc_dropout
     ret.cruiseState.speed = cp_cam.vl["ACC"]["ACC_SPEED_SELECTION"] * CV.KPH_TO_MS
     if self.CP.openpilotLongitudinalControl and cp_cam.vl["ACC"]["CRUISE_STATE_2"] != 3:
       # h6-flex-v15: the camera only tracks the wheel +/- buttons while its own ACC is active (state 3). When it
