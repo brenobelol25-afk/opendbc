@@ -103,6 +103,28 @@ def create_steer_command(packer, CAN: CanBus, camera_stock_values, steer: float,
   return packer.make_can_msg("STEER_CMD", CAN.main, values)
 
 
+# h6-flex-v24: ACC_CMD (0x143) signals the builder takes from the camera, as (DBC start bit, length), big-endian.
+MK4_ACC_CMD_FIELDS = {
+  "BRAKE_OR_GAS_REQ": (76, 5), "BRAKE_GAS_STATE_2": (87, 18), "STANDSTILL": (101, 1), "SPEED_REAL": (119, 8),
+  "COUNTER_BRAKE": (123, 4), "BYPASSME_2": (135, 64), "BYPASS_ACC1": (207, 19), "BRAKE_GAS_STATE": (239, 20),
+  "COUNTER_ACC": (251, 4),
+}
+
+
+def _get_be(dat: bytes, start: int, size: int) -> int:
+  val, pos = 0, start
+  for _ in range(size):
+    val = (val << 1) | ((dat[pos // 8] >> (pos % 8)) & 1)
+    pos = pos + 15 if pos % 8 == 0 else pos - 1
+  return val
+
+
+def mk4_acc_cmd_values(raw: bytes) -> dict:
+  """h6-flex-v24: the camera ACC_CMD fields of ONE frame. The parser only holds the newest frame of a cycle, so a
+  command built from it for an older frame would carry that frame's raw bytes with the newer counters."""
+  return {k: _get_be(raw, *v) for k, v in MK4_ACC_CMD_FIELDS.items()}
+
+
 def create_longitudinal_command(packer, CAN, longitudinal_stock_values, accel, active, standstill, is_mk4: bool, regen: bool = False, braking: bool | None = None, longitudinal_stock_raw: bytes | None = None,
                                 hold_counts: float | None = None):
   # the powertrain brake-vs-gas state fields were renamed in the MK4 DBC; the MK3 DBC still calls

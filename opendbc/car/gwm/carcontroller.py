@@ -83,6 +83,7 @@ class CarController(CarControllerBase):
     self.apply_torque_last = 0
     self.apply_angle_last = 0.0
     self.eps_rearm = Mk4EpsRearm()
+    self.mk4_long_args: dict | None = None  # h6-flex-v24: latest ACC_CMD content, sent per camera frame
     self.steer_counter = None  # h6-flex-v13: own STEER_CMD counter (see create_steer_command_angle)
     self.hold_counts = 0.  # h6-flex-v20: standstill hold brake (0 when not holding)
     self.speed_real_last = 0  # h6-flex-v13: last non-zero camera SPEED_REAL (see ACC command)
@@ -363,11 +364,6 @@ class CarController(CarControllerBase):
         # showed the P (07af31d545, f09dcdb47f, 67412e9b70). While openpilot drives the speed keep the
         # last non-zero value instead.
         stock_long = CS.longitudinal_stock_values
-        if self.is_mk4:
-          if stock_long["SPEED_REAL"] != 0:
-            self.speed_real_last = stock_long["SPEED_REAL"]
-          elif CC.longActive and self.speed_real_last:
-            stock_long = dict(stock_long, SPEED_REAL=self.speed_real_last)
         hold = False
         if self.is_mk4:
           if CC.longActive and standstill and braking and abs(CS.out.vEgo) < MK4_HOLD_SPEED:
@@ -376,19 +372,20 @@ class CarController(CarControllerBase):
             hold = True
           else:
             self.hold_counts = 0.
-        can_sends.append(gwmcan.create_longitudinal_command(
-          self.packer,
-          self.CAN,
+        long_args = dict(
           hold_counts=self.hold_counts if hold else None,
-          longitudinal_stock_values=stock_long,
           accel=accel,
           active=CC.longActive,
           standstill=standstill,
           is_mk4=self.is_mk4,
           regen=self.regen_brake,
           braking=braking,
-          longitudinal_stock_raw=CS.acc_cmd_stock_raw if self.is_mk4 else None,
-        ))
+        )
+        if self.is_mk4:
+          self.mk4_long_args = long_args  # sent below, once per camera frame
+        else:
+          can_sends.append(gwmcan.create_longitudinal_command(self.packer, self.CAN, longitudinal_stock_values=stock_long,
+                                                              **long_args))
 
     if self.frame % 5 == 0:  # 20 Hz
       # HUD updates
@@ -401,6 +398,27 @@ class CarController(CarControllerBase):
         hud_stock_raw=CS.hud_stock_raw if self.is_mk4 else None,
         lkas_standby=self.is_mk4 and self.lkas_standby_frames > 0,
       ))
+
+    # h6-flex-v24: MK4 ACC_CMD, one out per camera ACC_CMD in, built on that same frame. Before, we sent at 50 Hz from
+    # this 100 Hz loop with the newest camera frame; the camera's 50 Hz drifts against the loop, so in bursts a frame
+    # went out twice (repeated counters) and the next was skipped. After such a burst the brake module stops taking
+    # ACC_CMD's brake (0x137 byte 11 bit 5 -> 0) for 6-18 s and the camera's ACC drops to 0x08: route 00000011
+    # min 24/31/38, 7-18 s of repeat/skip pairs before each, none in the camera's own counter. That beat is the
+    # "every ~7 minutes" drop-out of v12-v23 (minute 89 of route 00000008: no brake with a lead braking).
+    # gbretas/opendbc found the same on his PHEV19 (29d5264c, "only follows frames with a broken counter").
+    if self.is_mk4 and self.CP.openpilotLongitudinalControl and self.mk4_long_args is not None:
+      for raw in CS.acc_cmd_stock_raws:
+        stock_long = gwmcan.mk4_acc_cmd_values(raw)
+        # h6-flex-v13: SPEED_REAL (0x143 byte 14) is copied from the camera. When the camera's own ACC gives
+        # up during a standstill hold (0x2AB b18 -> 0x08, its BRAKE_OR_GAS_REQ 25 -> 4) it zeroes this byte,
+        # and with that the car secures itself with the parking brake (red P) even though openpilot is
+        # still holding it. While openpilot drives keep the last non-zero value instead.
+        if stock_long["SPEED_REAL"] != 0:
+          self.speed_real_last = stock_long["SPEED_REAL"]
+        elif self.mk4_long_args["active"] and self.speed_real_last:
+          stock_long["SPEED_REAL"] = self.speed_real_last
+        can_sends.append(gwmcan.create_longitudinal_command(self.packer, self.CAN, longitudinal_stock_values=stock_long,
+                                                            longitudinal_stock_raw=raw, **self.mk4_long_args))
 
     # MK4 OP_CRUISE: re-TX camera ACC (0x2AB) onto main with openpilot set speed so the Haval
     # cluster tracks VCruiseHelper. Match OEM camera rate (~10 Hz; panda RX check 10U).

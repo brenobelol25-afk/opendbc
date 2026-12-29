@@ -74,3 +74,22 @@ class TestMk4AccDropout(unittest.TestCase):
     self.assertFalse(self._drop(0x1a, 0x12))
     self.assertFalse(self._drop(0x1a, 0x2a))  # gas override
 
+
+
+class TestMk4AccCmdPerFrame(unittest.TestCase):
+  def test_decoder_matches_the_dbc(self):
+    # h6-flex-v24: each camera frame's own counters go into the ACC_CMD sent for it
+    from opendbc.can import CANPacker, CANParser
+    from opendbc.car.gwm.gwmcan import MK4_ACC_CMD_FIELDS, mk4_acc_cmd_values
+    packer = CANPacker('gwm_haval_h6_mk4_generated')
+    parser = CANParser('gwm_haval_h6_mk4_generated', [("ACC_CMD", 0)], 0)
+    for i, ctr in enumerate((0, 7, 14)):
+      vals = {"BRAKE_OR_GAS_REQ": 13, "BRAKE_GAS_STATE_2": 131068, "STANDSTILL": 1, "SPEED_REAL": 88,
+              "COUNTER_BRAKE": ctr, "BYPASS_ACC1": 300001, "BRAKE_GAS_STATE": 524288, "COUNTER_ACC": (ctr + 3) % 15}
+      dat = packer.make_can_msg("ACC_CMD", 0, vals)[1]
+      parser.update([(i * 20_000_000, [(0x143, dat, 0)])])
+      got = mk4_acc_cmd_values(dat)
+      for k in MK4_ACC_CMD_FIELDS:
+        if k != "BYPASSME_2":
+          self.assertEqual(got[k], int(parser.vl["ACC_CMD"][k]), k)
+      self.assertEqual(got["COUNTER_ACC"], (ctr + 3) % 15)

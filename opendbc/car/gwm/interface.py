@@ -76,6 +76,7 @@ class CarInterface(CarInterfaceBase):
     # bytes and patch only the driver-torque field there (see gwmcan.create_wheel_touch_mk4). can_packets is a
     # list of (nanos, [(address, dat, src), ...]) tuples (see can_capnp_to_list) -- index, don't attribute.
     if self.CP.carFingerprint == CAR.GWM_HAVAL_H6_MK4:
+      self.CS.acc_cmd_stock_raws = []  # h6-flex-v24: every camera ACC_CMD of this cycle, each sent on once
       for _, msgs in can_packets:
         for address, dat, src in msgs:
           if address == 0x147 and src == 0:
@@ -87,6 +88,7 @@ class CarInterface(CarInterfaceBase):
           # bytes that the OEM cluster uses for Vmax/ICC chrome (route 00000020 eng).
           if address == 0x143 and src == 2:
             self.CS.acc_cmd_stock_raw = bytes(dat)
+            self.CS.acc_cmd_stock_raws.append(bytes(dat))
           if address == 0x23D and src == 2:
             self.CS.hud_stock_raw = bytes(dat)
 
